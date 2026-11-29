@@ -16,6 +16,11 @@ For the embedded (netboot) build see also "embedded/legal-info" for more informa
 
 ## How to rebuild
 
+ImageWriter offers System growth and Configuration resizing for supported local
+Luckfox SD images during a full write. The System grows in 128 MiB increments.
+The build bundles its filesystem helper when CMake finds Go 1.27.4 or newer.
+It runs on Linux, x64 Windows 10 or newer, and macOS 13 or newer.
+
 ### Arch Linux / AUR
 
 The repository includes an AUR recipe for `openhdimagewriter-git`, following

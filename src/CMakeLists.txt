@@ -474,6 +474,62 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     ${EXTRALIBS})
 endif()
 
+if(TARGET cmliblzma)
+    target_link_libraries(${PROJECT_NAME} PRIVATE cmliblzma)
+    target_include_directories(${PROJECT_NAME} PRIVATE ${LIBLZMA_INCLUDE_DIR})
+    target_compile_definitions(${PROJECT_NAME} PRIVATE HAVE_XZ_PREVIEW_INDEX)
+elseif(TARGET LibLZMA::LibLZMA)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE HAVE_XZ_PREVIEW_INDEX)
+endif()
+
+target_sources(${PROJECT_NAME} PRIVATE picodiskresize.cpp)
+
+find_program(OPENHD_GO_EXECUTABLE NAMES go)
+if(OPENHD_GO_EXECUTABLE)
+    execute_process(COMMAND "${OPENHD_GO_EXECUTABLE}" version
+        OUTPUT_VARIABLE OPENHD_GO_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE)
+    string(REGEX MATCH "go([0-9]+\\.[0-9]+\\.[0-9]+)" OPENHD_GO_VERSION_MATCH "${OPENHD_GO_VERSION}")
+    set(OPENHD_GO_VERSION_NUMBER "${CMAKE_MATCH_1}")
+endif()
+if(OPENHD_GO_EXECUTABLE AND OPENHD_GO_VERSION_NUMBER VERSION_GREATER_EQUAL "1.27.4"
+        AND (NOT CMAKE_CROSSCOMPILING OR WIN32 OR APPLE))
+    set(FS_RESIZE_MODULE "${CMAKE_CURRENT_SOURCE_DIR}/filesystem-resize")
+    set(FS_RESIZE_NAME "openhd-fs-resize${CMAKE_EXECUTABLE_SUFFIX}")
+    set(FS_RESIZE_FILE "${CMAKE_CURRENT_BINARY_DIR}/${FS_RESIZE_NAME}")
+    set(FS_RESIZE_LICENSES "${FS_RESIZE_MODULE}/openhd-fs-resize-licenses.txt")
+    set(FS_RESIZE_ENV CGO_ENABLED=0)
+    if(WIN32)
+        list(APPEND FS_RESIZE_ENV GOOS=windows GOARCH=amd64)
+    elseif(APPLE AND CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64")
+        list(APPEND FS_RESIZE_ENV GOOS=darwin GOARCH=amd64)
+    elseif(APPLE AND CMAKE_OSX_ARCHITECTURES STREQUAL "arm64")
+        list(APPEND FS_RESIZE_ENV GOOS=darwin GOARCH=arm64)
+    endif()
+    add_custom_command(OUTPUT "${FS_RESIZE_FILE}"
+        COMMAND ${CMAKE_COMMAND} -E env ${FS_RESIZE_ENV}
+            "${OPENHD_GO_EXECUTABLE}" build -mod=readonly -trimpath -o "${FS_RESIZE_FILE}" .
+        WORKING_DIRECTORY "${FS_RESIZE_MODULE}"
+        DEPENDS "${FS_RESIZE_MODULE}/main.go" "${FS_RESIZE_MODULE}/go.mod" "${FS_RESIZE_MODULE}/go.sum"
+        VERBATIM)
+    add_custom_target(openhd_fs_resize DEPENDS "${FS_RESIZE_FILE}")
+    if(WIN32)
+        add_custom_command(TARGET openhd_fs_resize POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/deploy"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FS_RESIZE_FILE}" "${CMAKE_CURRENT_BINARY_DIR}/deploy/${FS_RESIZE_NAME}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FS_RESIZE_LICENSES}" "${CMAKE_CURRENT_BINARY_DIR}/deploy/")
+    elseif(APPLE)
+        add_custom_command(TARGET openhd_fs_resize POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}.app/Contents/MacOS"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}.app/Contents/Resources"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FS_RESIZE_FILE}" "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}.app/Contents/MacOS/${FS_RESIZE_NAME}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FS_RESIZE_LICENSES}" "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}.app/Contents/Resources/")
+    else()
+        install(PROGRAMS "${FS_RESIZE_FILE}" DESTINATION bin)
+        install(FILES "${FS_RESIZE_LICENSES}" DESTINATION share/doc/openhdimagewriter)
+    endif()
+    add_dependencies(${PROJECT_NAME} openhd_fs_resize)
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
     add_executable(rockchip_device_tests test/rockchipdevice_test.cpp rockchipdevice.cpp)

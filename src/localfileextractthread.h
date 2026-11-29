@@ -15,6 +15,8 @@ class LocalFileExtractThread : public DownloadExtractThread
 public:
     explicit LocalFileExtractThread(const QByteArray &url, const QByteArray &dst = "", const QByteArray &expectedHash = "", QObject *parent = nullptr);
     virtual ~LocalFileExtractThread();
+    void setPicoPartitionSizes(quint64 systemBytes, quint64 configBytes, quint64 targetBytes,
+                               quint64 sourceSizeHint, bool compressed);
 
 protected:
     virtual void _cancelExtract();
@@ -23,6 +25,11 @@ protected:
     virtual int _on_close(struct archive *a);
     QFile _inputfile;
     char *_inputBuf;
+    quint64 _systemSizeBytes = 0;
+    quint64 _configSizeBytes = 0;
+    quint64 _resizeTargetBytes = 0;
+    quint64 _resizeSizeHint = 0;
+    bool _resizeCompressed = false;
 };
 
 #endif // LOCALFILEEXTRACTTHREAD_H

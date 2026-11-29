@@ -731,6 +731,48 @@ bool testOfflineStorageProvisioning(bool gpt)
                 imageSize, targetSize, &error, &manualPlan, true, manualRecordingsBytes) &&
                 manualBlock == originalBlock && manualPlan.join(" ").contains("0.06 GiB"),
                "Manual partition preview did not preserve the image block or requested size")) return false;
+    if (gpt) {
+        // Pico images reserve the final GPT slot before formatting it, and
+        // their U-Boot environment supplies the kernel's partition sizes.
+        QByteArray pico = originalBlock;
+        char *header = pico.data() + 512;
+        char *entry = pico.data() + 1024 + 128;
+        std::memcpy(entry, pico.constData() + 1024, 32);
+        const quint64 start = imageSize / 512;
+        const quint64 picoImageSize = 96ULL * 1024 * 1024;
+        put64(entry + 32, start);
+        put64(entry + 40, start + 16 * 2048 - 1);
+        const QString name = QStringLiteral("RECORDINGS");
+        for (int i = 0; i < name.size(); ++i)
+            qToLittleEndian<quint16>(name[i].unicode(), entry + 56 + i * 2);
+        put64(header + 32, picoImageSize / 512 - 1);
+        put64(header + 48, picoImageSize / 512 - 34);
+        put32(header + 88, openhd_provisioning::crc32(pico.constData() + 1024, 128 * 128));
+        put32(header + 16, 0);
+        put32(header + 16, openhd_provisioning::crc32(header, 92));
+        constexpr int environmentOffset = 17 * 1024;
+        constexpr int environmentSize = 15 * 1024 - 4;
+        char *environment = pico.data() + environmentOffset;
+        const char vars[] = "blkdevparts=mmcblk1:64M(reserved),-(RECORDINGS)\0bootdelay=0\0";
+        std::memcpy(environment + 4, vars, sizeof(vars));
+        put32(environment, openhd_provisioning::crc32(environment + 4, environmentSize));
+        const QByteArray untouched = pico;
+        QStringList plan;
+        if (!check(DiskFormatter::prepareOpenHDStorage(pico.data(), pico.size(), previewFile,
+                   picoImageSize, targetSize, &error, &plan, true, manualRecordingsBytes) && pico == untouched &&
+                   plan.join(" ").contains("Expand partition 2 - RECORDINGS"),
+                   "Pico preview did not plan to reuse the boot-defined slot: " + error)) return false;
+        if (!check(DiskFormatter::prepareOpenHDStorage(pico.data(), pico.size(), *file,
+                   picoImageSize, targetSize, &error, nullptr, false, manualRecordingsBytes),
+                   "Could not apply the Pico recordings size: " + error)) return false;
+        const QByteArray saved = pico.mid(environmentOffset + 4, environmentSize);
+        if (!check(saved.startsWith("blkdevparts=mmcblk1:64M(reserved),0x4000000(RECORDINGS)") &&
+                   saved.contains("bootdelay=0") &&
+                   qFromLittleEndian<quint32>(pico.constData() + environmentOffset) ==
+                       openhd_provisioning::crc32(saved.constData(), saved.size()) &&
+                   qFromLittleEndian<quint64>(pico.constData() + 1024 + 128 + 40) == start + manualRecordingsBytes / 512 - 1,
+                   "Pico boot environment and GPT did not retain the same recordings size")) return false;
+    }
     // Invalid layouts must fail before touching the buffered partition table.
     if (gpt) {
         block[1024] = char(block[1024] ^ 1);

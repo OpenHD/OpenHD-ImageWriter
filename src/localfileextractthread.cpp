@@ -5,6 +5,9 @@
 
 #include "localfileextractthread.h"
 #include "config.h"
+#include "picodiskresize.h"
+#include <QTemporaryDir>
+#include <memory>
 
 LocalFileExtractThread::LocalFileExtractThread(const QByteArray &url, const QByteArray &dst, const QByteArray &expectedHash, QObject *parent)
     : DownloadExtractThread(url, dst, expectedHash, parent)
@@ -28,6 +31,23 @@ void LocalFileExtractThread::_cancelExtract()
 
 void LocalFileExtractThread::run()
 {
+    std::unique_ptr<QTemporaryDir> resized;
+    if (_systemSizeBytes || _configSizeBytes) {
+        emit preparationStatusUpdate(tr("Resizing the system and configuration partitions…"));
+        resized = std::make_unique<QTemporaryDir>();
+        QString error;
+        if (!resized->isValid() ||
+            !PicoDiskResize::stage(QUrl(_url), _resizeCompressed, _resizeSizeHint, _expectedHash,
+                                  _resizeTargetBytes, _systemSizeBytes, _configSizeBytes, _recordingsSizeBytes,
+                                  resized->filePath(QStringLiteral("disk.img")), _cancelled, error)) {
+            if (!_cancelled)
+                _onDownloadError(tr("Could not resize the image. The target was not changed. %1").arg(error));
+            return;
+        }
+        _url = QUrl::fromLocalFile(resized->filePath(QStringLiteral("disk.img"))).toEncoded();
+        // The staging step has already verified the original image hash.
+        _expectedHash.clear();
+    }
     if (isImage() && !_openAndPrepareDevice())
     {
         _closeFiles();
@@ -52,8 +72,20 @@ void LocalFileExtractThread::run()
     else
         extractMultiFileRun();
 
-    if (_cancelled)
+    if (resized)
+        _inputfile.close();
+    if (_cancelled || resized)
         _closeFiles();
+}
+
+void LocalFileExtractThread::setPicoPartitionSizes(quint64 systemBytes, quint64 configBytes, quint64 targetBytes,
+                                                  quint64 sourceSizeHint, bool compressed)
+{
+    _systemSizeBytes = systemBytes;
+    _configSizeBytes = configBytes;
+    _resizeTargetBytes = targetBytes;
+    _resizeSizeHint = sourceSizeHint;
+    _resizeCompressed = compressed;
 }
 
 ssize_t LocalFileExtractThread::_on_read(struct archive *, const void **buff)

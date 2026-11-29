@@ -9,6 +9,7 @@
 #include "openhdprovisioning.h"
 
 #include <QtEndian>
+#include <QRegularExpression>
 #include <QUuid>
 
 #include <algorithm>
@@ -24,6 +25,81 @@ constexpr quint32 SectorSize = 512;
 constexpr quint32 PartitionStart = 8192;
 constexpr quint16 ReservedSectors = 32;
 constexpr quint8 FatCount = 2;
+constexpr int PicoEnvironmentOffset = 17 * 1024;
+constexpr int PicoEnvironmentBytes = 15 * 1024;
+
+struct PicoRecordingsLayout
+{
+    QByteArray environment;
+    int sizeOffset = -1;
+    int sizeLength = 0;
+    quint64 startSector = 0;
+};
+
+PicoRecordingsLayout picoRecordingsLayout(const char *firstBlock, std::size_t size)
+{
+    PicoRecordingsLayout layout;
+    if (size < PicoEnvironmentOffset + PicoEnvironmentBytes)
+        return layout;
+    const char *environment = firstBlock + PicoEnvironmentOffset;
+    const char *variables = environment + 4;
+    if (openhd_provisioning::crc32(variables, PicoEnvironmentBytes - 4) !=
+        qFromLittleEndian<quint32>(environment))
+        return layout;
+
+    const QByteArray data(variables, PicoEnvironmentBytes - 4);
+    for (int offset = 0; offset < data.size() && data.at(offset);) {
+        const int end = data.indexOf('\0', offset);
+        if (end < 0)
+            return {};
+        const QByteArray variable = data.mid(offset, end - offset);
+        offset = end + 1;
+        if (!variable.startsWith("blkdevparts=mmcblk"))
+            continue;
+        static const QRegularExpression pattern(QStringLiteral("^blkdevparts=mmcblk[01]:(.+)$"));
+        const auto match = pattern.match(QString::fromLatin1(variable));
+        if (!match.hasMatch())
+            return {};
+        const auto parts = match.captured(1).split(',');
+        static const QRegularExpression partPattern(QStringLiteral(
+            "^(-|[0-9]+[KMG]|0x[0-9a-f]+)(?:@([0-9]+[KMG]|0x[0-9a-f]+))?\\(([^()]+)\\)$"));
+        const auto bytes = [](const QString &sizeText) -> quint64 {
+            if (sizeText.isEmpty())
+                return 0;
+            if (sizeText.startsWith("0x"))
+                return sizeText.mid(2).toULongLong(nullptr, 16);
+            const auto number = sizeText.chopped(1).toULongLong();
+            if (number > 0xffffffffULL)
+                return 0;
+            const auto unit = sizeText.back();
+            return number << (unit == 'G' ? 30 : unit == 'M' ? 20 : 10);
+        };
+        quint64 next = 0;
+        for (int i = 0; i < parts.size(); ++i) {
+            const auto part = partPattern.match(parts.at(i));
+            if (!part.hasMatch())
+                return {};
+            const quint64 start = part.captured(2).isEmpty() ? next : bytes(part.captured(2));
+            if (!part.captured(2).isEmpty() && !start)
+                return {};
+            const QString length = part.captured(1);
+            if (i == parts.size() - 1 && part.captured(3).compare("RECORDINGS", Qt::CaseInsensitive) == 0) {
+                if (!start || start % SectorSize)
+                    return {};
+                layout.startSector = start / SectorSize;
+                layout.sizeOffset = end - parts.last().size();
+                layout.sizeLength = length.size();
+                layout.environment = data;
+                return layout;
+            }
+            if (length == "-" || !bytes(length) || start + bytes(length) < start)
+                return {};
+            next = start + bytes(length);
+        }
+        return {};
+    }
+    return layout;
+}
 
 #pragma pack(push, 1)
 struct MbrPartitionEntry
@@ -494,6 +570,8 @@ bool DiskFormatter::prepareOpenHDStorage(char *firstBlock, std::size_t firstBloc
     };
     const bool gpt = firstBlockSize >= 1024 &&
                      std::memcmp(firstBlock + 512, "EFI PART", 8) == 0;
+    const PicoRecordingsLayout pico = gpt ? picoRecordingsLayout(firstBlock, firstBlockSize)
+                                         : PicoRecordingsLayout{};
     char *header = gpt ? firstBlock + 512 : nullptr;
     quint32 count = 4, entrySize = 16, headerSize = 0;
     quint64 entriesOffset = 446, firstUsable = 1, lastUsable = targetSize / 512 - 1;
@@ -535,7 +613,7 @@ bool DiskFormatter::prepareOpenHDStorage(char *firstBlock, std::size_t firstBloc
     struct Partition { quint32 index; quint64 start, end; };
     std::vector<Partition> partitions;
     int freeEntry = -1, recordings = -1;
-    bool openhd = false;
+    bool openhd = false, picoBlank = false;
     quint64 lastEnd = 0;
     const QByteArray basicData = QByteArray::fromHex("a2a0d0ebe5b9334487c068b6b72699c7");
     for (quint32 i = 0; i < count; ++i) {
@@ -570,23 +648,37 @@ bool DiskFormatter::prepareOpenHDStorage(char *firstBlock, std::size_t firstBloc
                 else if (type == QByteArray::fromHex("af3dc60f838472478e793d69d8477de4")) name = QStringLiteral("Linux filesystem");
             }
         }
+        const bool picoSlot = gpt && fatCandidate && pico.startSector && start == pico.startSector &&
+                              name.compare("RECORDINGS", Qt::CaseInsensitive) == 0;
+        if (fatCandidate) {
+            // A factory slot is blank through the area used by filesystem signatures.
+            const auto probeBytes = picoSlot ? qMin<quint64>((end - start + 1) * 512, 68 * 1024) : 512;
+            QByteArray boot(int(probeBytes), 0);
+            if (!readAt(start * 512, boot.data(), boot.size()))
+                return fail(QStringLiteral("Could not read image filesystem metadata"));
+            if (quint8(boot[510]) == 0x55 && quint8(boot[511]) == 0xaa &&
+                qFromLittleEndian<quint16>(reinterpret_cast<const uchar *>(boot.constData() + 11)) == 512) {
+                const bool fat32 = boot.mid(82, 8) == "FAT32   ";
+                const QByteArray label = boot.mid(fat32 ? 71 : 43, 11).trimmed().toUpper();
+                if (label == "OPENHD") {
+                    openhd = true;
+                    if (name.isEmpty())
+                        name = QStringLiteral("OPENHD");
+                }
+                if (fat32 && label == "RECORDINGS") {
+                    if (recordings >= 0) return fail(QStringLiteral("Multiple recordings partitions"));
+                    recordings = int(partitions.size()) - 1;
+                    name = QStringLiteral("RECORDINGS");
+                }
+            } else if (picoSlot && std::all_of(boot.cbegin(), boot.cend(), [](char byte) { return byte == 0; })) {
+                if (recordings >= 0) return fail(QStringLiteral("Multiple recordings partitions"));
+                recordings = int(partitions.size()) - 1;
+                picoBlank = true;
+            }
+        }
         if (plan) plan->append(QStringLiteral("Partition %1%2: %3 MiB, sectors %4-%5; kept from image")
             .arg(i + 1).arg(name.isEmpty() ? QString() : QStringLiteral(" - ") + name)
             .arg(double(end - start + 1) / 2048.0, 0, 'f', 1).arg(start).arg(end));
-        if (!fatCandidate) continue;
-        QByteArray boot(512, 0);
-        if (!readAt(start * 512, boot.data(), 512))
-            return fail(QStringLiteral("Could not read image filesystem metadata"));
-        if (quint8(boot[510]) != 0x55 || quint8(boot[511]) != 0xaa ||
-            qFromLittleEndian<quint16>(reinterpret_cast<const uchar *>(boot.constData() + 11)) != 512)
-            continue;
-        const bool fat32 = boot.mid(82, 8) == "FAT32   ";
-        const QByteArray label = boot.mid(fat32 ? 71 : 43, 11).trimmed().toUpper();
-        if (label == "OPENHD") openhd = true;
-        if (fat32 && label == "RECORDINGS") {
-            if (recordings >= 0) return fail(QStringLiteral("Multiple recordings partitions"));
-            recordings = int(partitions.size()) - 1;
-        }
     }
     if (!openhd) {
         if (plan) plan->append(QStringLiteral("No OPENHD config volume detected; no automatic recordings partition will be created."));
@@ -595,9 +687,14 @@ bool DiskFormatter::prepareOpenHDStorage(char *firstBlock, std::size_t firstBloc
     }
     quint64 start = 0;
     int selectedEntry = -1;
+    if (pico.startSector && (recordings < 0 || partitions[std::size_t(recordings)].start != pico.startSector)) {
+        if (plan) plan->append(QStringLiteral("This image uses a boot-defined recordings layout that ImageWriter cannot resize."));
+        return recordingsSizeBytes == 0 ||
+            fail(QStringLiteral("The recordings partition does not match the boot-defined layout"));
+    }
     if (recordings >= 0) {
         const auto &part = partitions[std::size_t(recordings)];
-        if (part.end != lastEnd || (recordingsSizeBytes == 0 && part.end == lastUsable)) {
+        if (part.end != lastEnd || (!picoBlank && recordingsSizeBytes == 0 && part.end == lastUsable)) {
             if (plan) plan->append(QStringLiteral("Existing RECORDINGS partition kept at its image size."));
             return recordingsSizeBytes == 0 ||
                 fail(QStringLiteral("The existing recordings partition cannot be resized"));
@@ -630,6 +727,18 @@ bool DiskFormatter::prepareOpenHDStorage(char *firstBlock, std::size_t firstBloc
     FatLayout layout;
     if (!calculateLayout((start + sectors) * 512, layout, quint32(start)) || layout.totalSectors != sectors)
         return fail(QStringLiteral("Recording partition cannot be represented as FAT32"));
+    QByteArray picoEnvironment;
+    if (pico.startSector) {
+        const int end = pico.environment.indexOf(QByteArray(2, '\0'));
+        if (end < 0 || pico.sizeOffset + pico.sizeLength > end)
+            return fail(QStringLiteral("Invalid recordings entry in the boot environment"));
+        picoEnvironment = pico.environment.left(end + 2);
+        picoEnvironment.replace(pico.sizeOffset, pico.sizeLength,
+                                "0x" + QByteArray::number(sectors * 512, 16));
+        if (picoEnvironment.size() > PicoEnvironmentBytes - 4)
+            return fail(QStringLiteral("Recordings size does not fit in the boot environment"));
+        picoEnvironment.append(QByteArray(PicoEnvironmentBytes - 4 - picoEnvironment.size(), '\0'));
+    }
     if (plan) plan->append(QStringLiteral("%1 partition %2 - RECORDINGS (FAT32): %3 GiB, sectors %4-%5")
         .arg(recordings < 0 ? QStringLiteral("Create") : QStringLiteral("Expand"))
         .arg(selectedEntry + 1).arg(double(sectors) * 512.0 / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2)
@@ -703,5 +812,12 @@ bool DiskFormatter::prepareOpenHDStorage(char *firstBlock, std::size_t firstBloc
         part.sectorCount = qToLittleEndian<quint32>(quint32(sectors));
         std::memcpy(entry, &part, sizeof(part));
     }
-    return file.flush() == FileError::Success || fail(QStringLiteral("Could not flush storage metadata"));
+    if (file.flush() != FileError::Success)
+        return fail(QStringLiteral("Could not flush storage metadata"));
+    if (!picoEnvironment.isEmpty()) {
+        char *environment = firstBlock + PicoEnvironmentOffset;
+        std::memcpy(environment + 4, picoEnvironment.constData(), picoEnvironment.size());
+        qToLittleEndian<quint32>(openhd_provisioning::crc32(picoEnvironment.constData(), picoEnvironment.size()), environment);
+    }
+    return true;
 }

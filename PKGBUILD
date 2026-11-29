@@ -9,7 +9,7 @@ license=('Apache-2.0')
 depends=('qt5-base' 'qt5-declarative' 'qt5-svg' 'qt5-quickcontrols'
          'qt5-quickcontrols2' 'qt5-graphicaleffects' 'curl' 'libarchive'
          'openssl' 'zlib' 'xz' 'dosfstools' 'util-linux')
-makedepends=('cmake' 'ninja' 'git' 'qt5-tools')
+makedepends=('cmake' 'ninja' 'git' 'qt5-tools' 'go')
 checkdepends=('nodejs')
 optdepends=('udisks2: desktop authorization and device management'
             'qt5-location: offline map selection')

@@ -186,10 +186,10 @@ ApplicationWindow {
         imageWriter.requestPartitionPlan()
     }
 
-    function acceptPartitionReview(recordingsSizeBytes) {
+    function acceptPartitionReview(recordingsSizeBytes, systemSizeBytes, configSizeBytes) {
         var feature = currentFeature()
         if (feature && feature.acceptPartitionReview)
-            feature.acceptPartitionReview(recordingsSizeBytes)
+            feature.acceptPartitionReview(recordingsSizeBytes, systemSizeBytes, configSizeBytes)
     }
 
     Connections {
@@ -895,9 +895,11 @@ ApplicationWindow {
 
     PartitionPlanPopup {
         id: partitionPlanPopup
-        parent: window.Overlay.overlay
+        parent: window.contentItem
+        y: window.embeddedMode ? 0 : titleBar.height
+        height: parent ? parent.height - y : 0
         onClosed: imageWriter.cancelPartitionPlan()
-        onYes: window.acceptPartitionReview(selectedRecordingsBytes)
+        onYes: window.acceptPartitionReview(selectedRecordingsBytes, selectedSystemBytes, selectedConfigBytes)
     }
 
     // Frameless desktop windows do not receive native resize borders. These

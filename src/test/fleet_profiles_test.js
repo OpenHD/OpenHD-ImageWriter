@@ -87,20 +87,20 @@ assert.strictEqual(settings.platform, '');
 assert.strictEqual(settings.sbc, '');
 const writeEntry=flashQml.slice(flashQml.indexOf('    function startWriteNow()'),
   flashQml.indexOf('\n    ColumnLayout {',flashQml.indexOf('    function startWriteNow()')));
-function tryWrite(fixedDefaults, ethernet=false, configured=false) {
-  const saved={bootType:'Ground',camera:configured?'MIS5001':'USB',camera2:'USB',initialParameterDefaults:'{"version":1,"components":{"100":{"AIR_RECORDING_E":2}}}'};
+function tryWrite(fixedDefaults, configured=false, ethernet=false) {
+  const saved={bootType:'Ground',camera:configured?'MIS5001':'USB',camera2:'USB',disableEthernetLink:!ethernet,
+    initialParameterDefaults:'{"version":1,"components":{"100":{"AIR_RECORDING_E":2}}}'};
   let started=false;
-  const ui={usesRv1106Defaults:fixedDefaults,picoEthernetLink:ethernet,fleetControlSignedIn:true,useProfileSettings:true,
+  const ui={usesRv1106Defaults:fixedDefaults,fleetControlSignedIn:true,useProfileSettings:true,
     fleetControlProfileName:fixedDefaults?'old-ground-profile':'',optionsPage:{configurationApplied:configured},
     FleetProfilesHelper:{loadProfiles:()=>{throw Error('RV1106 must not load a saved profile');}},
     imageWriter:{setSetting:(key,value)=>saved[key]=value,getBoolSetting:()=>false,
       setVerifyEnabled:()=>{},startWrite:()=>started=true},
-    resetOpenHdSettingsForNewImage:()=>{for(const key of Object.keys(saved)) delete saved[key];},
     rockchipFinalizationFallback:{stop:()=>{}},resetDownloadTracking:()=>{},
     qsTr:text=>text,console:{log:()=>{}},reviewingOperation:false};
   for(const id of ['langbar','writebutton','cancelwritebutton','cancelverifybutton','progressText','osbutton','dstbutton']) ui[id]={};
   ui.progressBar={Material:{}};
-  vm.runInNewContext(writeEntry+'\nstartWriteNow()',ui);
+  vm.runInNewContext(resetImageSettings+'\n'+writeEntry+'\nstartWriteNow()',ui);
   return {started,saved,ui};
 }
 const fixedWrite=tryWrite(true);
@@ -108,16 +108,12 @@ assert.strictEqual(fixedWrite.started,true);
 assert.strictEqual(fixedWrite.saved.bootType,'Air');
 assert.strictEqual(fixedWrite.saved.platform,'luckfox-pico');
 assert.strictEqual(fixedWrite.saved.useSettings,false);
-assert.strictEqual(fixedWrite.saved.camera,undefined);
-assert.strictEqual(fixedWrite.saved.camera2,undefined);
+assert.strictEqual(fixedWrite.saved.camera,'');
+assert.strictEqual(fixedWrite.saved.camera2,'');
 assert.strictEqual(fixedWrite.saved.disableEthernetLink,true);
-const ethernetWrite=tryWrite(true,true);
-assert.strictEqual(ethernetWrite.started,true);
-assert.strictEqual(ethernetWrite.saved.useSettings,true);
-assert.strictEqual(ethernetWrite.saved.disableEthernetLink,false);
-assert.strictEqual(ethernetWrite.saved.picoUsbEthernetOnly,true);
-assert.strictEqual(ethernetWrite.saved.camera,undefined);
 const picoConfigured=tryWrite(true,true,true);
+assert.strictEqual(picoConfigured.started,true);
+assert.strictEqual(picoConfigured.saved.disableEthernetLink,false);
 assert.strictEqual(picoConfigured.saved.camera,'MIS5001');
 assert.strictEqual(JSON.parse(picoConfigured.saved.initialParameterDefaults).components['100'].AIR_RECORDING_E,2);
 assert.strictEqual(picoConfigured.saved.useSettings,true);

@@ -1,327 +1,566 @@
 import QtQuick 2.9
 import QtQuick.Controls 2.2
-import QtQuick.Layouts 1.3
 import QtQuick.Controls.Material 2.2
+import QtQuick.Layouts 1.3
 
 Dialog {
     id: dialog
-    objectName: "partitionPlanDialog"
-    property var plan: ({ "ok": true, "text": "", "partitions": [] })
+    property var plan: ({ loading: true })
     property string sourceName: ""
     property string targetName: ""
     property bool automaticPartitioning: true
-    property double maximumRecordingsMiB: plan.recordingsMaxBytes
-        ? Math.floor(Number(plan.recordingsMaxBytes) / (1024 * 1024)) : 0
+    readonly property bool narrow: width < 720
+    readonly property bool canErase: !plan.loading && plan.ok === true
+    readonly property var partitions: plan.partitions || []
+    readonly property int originalSystemMiB: imageSizeMiB("rootfs")
+    readonly property int originalConfigMiB: imageSizeMiB("ohd_config")
+    property int systemMiB: originalSystemMiB
+    property int configMiB: originalConfigMiB
+    readonly property bool canResizeImage: canErase && plan.systemConfigEditable === true
+    readonly property double imageSizeDeltaMiB: canResizeImage ? systemMiB + configMiB - originalSystemMiB - originalConfigMiB : 0
+    readonly property double originalRecordingsMiB: Math.floor(Number(plan.recordingsMaxBytes || 0) / (1024 * 1024))
+    readonly property double maximumRecordingsMiB: originalRecordingsMiB - imageSizeDeltaMiB
+    readonly property int systemStepMiB: 128
+    readonly property bool systemSizeAligned: !canResizeImage || (systemMiB - originalSystemMiB) % systemStepMiB === 0
+    readonly property bool sizesFit: !canResizeImage || (systemSizeAligned &&
+        imageSizeDeltaMiB * 1048576 <= Number(plan.maximumPartitionGrowthBytes || 0) && maximumRecordingsMiB >= 64)
+    readonly property double selectedSystemBytes: canResizeImage && systemMiB !== originalSystemMiB ? systemMiB * 1048576 : 0
+    readonly property double selectedConfigBytes: canResizeImage && configMiB !== originalConfigMiB ? configMiB * 1048576 : 0
     property double selectedRecordingsMiB: maximumRecordingsMiB
-    onMaximumRecordingsMiBChanged: {
-        if (automaticPartitioning)
-            selectedRecordingsMiB = maximumRecordingsMiB
-    }
-    readonly property bool hasPartitions: !!(plan.partitions && plan.partitions.length)
-    readonly property bool canAdjust: plan.ok === true && plan.recordingsEditable === true && maximumRecordingsMiB >= 64
+    readonly property bool canAdjust: canErase && plan.recordingsEditable === true && maximumRecordingsMiB >= 64
     readonly property double selectedRecordingsBytes: automaticPartitioning
         ? 0 : Math.floor(selectedRecordingsMiB) * 1024 * 1024
+    readonly property double diskBytes: Number(plan.diskBytes || 0)
+    readonly property bool hasLayout: partitions.length > 0 && diskBytes > 0
+    readonly property var recordingsPartition: {
+        for (var i = 0; i < partitions.length; ++i)
+            if (partitions[i].recordings || String(partitions[i].name).toLowerCase() === "recordings")
+                return partitions[i]
+        return null
+    }
+    readonly property color panelBorder: "#29485a"
+    readonly property double freeBytes: {
+        var used = 0
+        for (var i = 0; i < partitions.length; ++i)
+            used += partitionSize(partitions[i])
+        return Math.max(0, diskBytes - used)
+    }
     signal yes()
 
     function openPopup() { open() }
+
+    function imageSizeMiB(name) {
+        var rows = plan.partitions || []
+        for (var i = 0; i < rows.length; ++i) {
+            if (rows[i].name === name)
+                return Math.floor(Number(rows[i].sizeBytes) / 1048576)
+        }
+        return 0
+    }
+
+    function resetImageSizes() {
+        systemMiB = imageSizeMiB("rootfs")
+        configMiB = imageSizeMiB("ohd_config")
+    }
+
+    function revealRecordingsSize() {
+        if (!automaticPartitioning)
+            Qt.callLater(function() { reviewScroll.contentY = Math.max(0, reviewScroll.contentHeight - reviewScroll.height) })
+    }
+
+    function partitionSize(partition) {
+        if (partition.recordings)
+            return automaticPartitioning ? Math.max(0, Number(partition.sizeBytes) - imageSizeDeltaMiB * 1048576) : selectedRecordingsBytes
+        if (canResizeImage && partition.name === "rootfs")
+            return systemMiB * 1048576
+        if (canResizeImage && partition.name === "ohd_config")
+            return configMiB * 1048576
+        return Number(partition.sizeBytes)
+    }
+
+    function partitionColor(partition) {
+        if (partition.recordings)
+            return "#e98d36"
+        if (partition.filesystem === "FAT")
+            return "#2979bd"
+        if (partition.filesystem === "FAT32")
+            return "#28a38b"
+        return "#8a55a5"
+    }
+
     function sizeText(bytes) {
         var gib = Number(bytes) / (1024 * 1024 * 1024)
-        if (gib >= 1) return gib.toFixed(2) + " GiB"
-        return (Number(bytes) / (1024 * 1024)).toFixed(0) + " MiB"
-    }
-    function rowSize(row) {
-        if (row.recordings && !automaticPartitioning)
-            return selectedRecordingsMiB * 1024 * 1024
-        return Number(row.sizeBytes || 0)
-    }
-    function allocatedBytes() {
-        var total = 0
-        var rows = plan.partitions || []
-        for (var i = 0; i < rows.length; ++i) total += rowSize(rows[i])
-        return total
-    }
-    function freeBytes() {
-        return Math.max(0, Number(plan.diskBytes || 0) - allocatedBytes())
+        if (gib >= 1) return qsTr("%1 GiB").arg(gib.toFixed(2))
+        return qsTr("%1 MiB").arg((Number(bytes) / (1024 * 1024)).toFixed(0))
     }
 
-    margins: 8
-    x: margins
-    y: margins
-    width: parent ? Math.max(0, parent.width - 2 * margins) : 0
-    height: parent ? Math.max(0, parent.height - 2 * margins) : 0
+    margins: 0
+    padding: 0
+    width: parent ? parent.width : 0
+    height: parent ? parent.height : 0
     modal: true
-    title: qsTr("Review partition layout")
-    standardButtons: plan.loading ? Dialog.Cancel : (plan.ok ? Dialog.Ok | Dialog.Cancel : Dialog.Close)
-    onStandardButtonsChanged: updateConfirmLabel()
-    function updateConfirmLabel() {
-        var confirm = standardButton(Dialog.Ok)
-        if (confirm) confirm.text = qsTr("Erase and write")
-    }
+    dim: false
+    focus: true
+    closePolicy: Popup.CloseOnEscape
     Material.theme: Material.Dark
-    Material.background: "#102633"
-    Material.foreground: "#e5edf2"
-    onOpened: {
-        partitionReviewScroll.contentY = 0
+    background: Rectangle { color: "#0d1b26" }
+
+    onAboutToShow: {
+        reviewScroll.contentY = 0
         automaticPartitioning = true
+        resetImageSizes()
         selectedRecordingsMiB = maximumRecordingsMiB
-        updateConfirmLabel()
     }
-    onAccepted: if (plan.ok) yes()
+    onPlanChanged: resetImageSizes()
+    onMaximumRecordingsMiBChanged: {
+        if (automaticPartitioning || selectedRecordingsMiB > maximumRecordingsMiB)
+            selectedRecordingsMiB = maximumRecordingsMiB
+    }
+    onAutomaticPartitioningChanged: revealRecordingsSize()
+    onAccepted: if (canErase && sizesFit) yes()
 
-    contentItem: Flickable {
-        id: partitionReviewScroll
-        objectName: "partitionReviewScroll"
-        clip: true
-        contentWidth: width
-        contentHeight: reviewContents.height
-        onContentHeightChanged: {
-            if (dialog.opened && dialog.canAdjust && !dialog.automaticPartitioning) {
-                cancelFlick()
-                contentY = Math.max(0, contentHeight - height)
-            }
-        }
-        flickableDirection: Flickable.VerticalFlick
-        boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar {
-            id: reviewScrollBar
-            policy: ScrollBar.AsNeeded
-        }
-
+    contentItem: Item {
         ColumnLayout {
-        id: reviewContents
-        width: Math.max(0, partitionReviewScroll.width - reviewScrollBar.width)
-        height: implicitHeight
-        spacing: 14
+            id: reviewColumn
+            width: Math.min(parent.width - (dialog.narrow ? 24 : 48), 780)
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.topMargin: 14
+            anchors.bottomMargin: 14
+            spacing: dialog.narrow ? 10 : 14
 
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: warningLabel.implicitHeight + 24
-            Layout.minimumHeight: 60
-            radius: 8
-            color: "#3b2025"
-            border.color: "#e56868"
             RowLayout {
-                anchors.fill: parent
-                anchors.margins: 12
-                spacing: 12
-                Label { text: "⚠"; color: "#ffb35c"; font.pixelSize: 24 }
-                Label {
-                    id: warningLabel
+                Layout.fillWidth: true
+                spacing: dialog.narrow ? 8 : 12
+
+                Image {
+                    Layout.preferredWidth: dialog.narrow ? 38 : 46
+                    Layout.preferredHeight: dialog.narrow ? 38 : 46
+                    source: "../icons/ui/review-write.svg"
+                    sourceSize.width: 256
+                    sourceSize.height: 256
+                    fillMode: Image.PreserveAspectFit
+                }
+
+                PageHeader {
                     Layout.fillWidth: true
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    text: qsTr("All data on %1 will be erased. Image: %2")
-                        .arg(dialog.targetName).arg(dialog.sourceName)
-                    font.bold: true
+                    title: qsTr("Partition layout")
+                    subtitle: dialog.sourceName
+                }
+
+                PageBackButton {
+                    objectName: "partitionReviewBack"
+                    compact: dialog.narrow
+                    onClicked: dialog.reject()
                 }
             }
-        }
 
-        Label {
-            Layout.fillWidth: true
-            visible: dialog.hasPartitions
-            text: qsTr("Partition layout")
-            font.pixelSize: 19
-            font.bold: true
-            color: "#eef6f9"
-        }
 
-        Rectangle {
-            id: diskBar
-            objectName: "partitionBar"
-            visible: dialog.hasPartitions
-            Layout.fillWidth: true
-            Layout.preferredHeight: 26
-            radius: 7
-            color: "#263b46"
-            border.color: "#6b7f89"
-            clip: true
-            Row {
-                anchors.fill: parent
-                Repeater {
-                    model: dialog.plan.partitions || []
-                    Rectangle {
-                        width: (dialog.rowSize(modelData) / Math.max(1, Number(dialog.plan.diskBytes || 1))) * diskBar.width
-                        height: diskBar.height
-                        color: modelData.recordings ? "#e98d36"
-                            : (modelData.filesystem === "FAT" ? "#2979bd"
-                                : (modelData.filesystem === "FAT32" ? "#28a38b" : "#8a55a5"))
-                        border.color: "#102633"
-                    }
-                }
-                Rectangle {
-                    width: Math.max(0, diskBar.width - dialog.allocatedBytes() /
-                        Math.max(1, Number(dialog.plan.diskBytes || 1)) * diskBar.width)
-                    height: diskBar.height
-                    color: "#dce4e8"
-                }
-            }
-        }
+            Flickable {
+                id: reviewScroll
+                objectName: "partitionReviewScroll"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredHeight: contentHeight
+                Layout.maximumHeight: contentHeight
+                clip: true
+                contentWidth: reviewColumn.width
+                contentHeight: sections.height
+                onContentHeightChanged: dialog.revealRecordingsSize()
+                onHeightChanged: dialog.revealRecordingsSize()
+                flickableDirection: Flickable.VerticalFlick
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-        Flow {
-            visible: dialog.hasPartitions
-            Layout.fillWidth: true
-            Layout.preferredHeight: childrenRect.height
-            width: parent.width
-            spacing: 14
-            Repeater {
-                model: dialog.plan.partitions || []
-                RowLayout {
-                    width: implicitWidth
-                    spacing: 5
-                    Rectangle {
-                        width: 10; height: 10; radius: 5
-                        color: modelData.recordings ? "#e98d36"
-                            : (modelData.filesystem === "FAT" ? "#2979bd"
-                                : (modelData.filesystem === "FAT32" ? "#28a38b" : "#8a55a5"))
-                    }
-                    Label {
-                        text: modelData.name + " · " + dialog.sizeText(dialog.rowSize(modelData))
-                        color: "#c7d4db"
-                        font.pixelSize: 11
-                    }
-                }
-            }
-            RowLayout {
-                width: implicitWidth
-                spacing: 5
-                Rectangle { width: 10; height: 10; radius: 5; color: "#dce4e8" }
-                Label { text: qsTr("Free space · %1").arg(dialog.sizeText(dialog.freeBytes())); color: "#c7d4db"; font.pixelSize: 11 }
-            }
-        }
+                Column {
+                    id: sections
+                    width: reviewColumn.width
+                    spacing: 14
 
-        Rectangle {
-            objectName: "partitionTable"
-            visible: dialog.hasPartitions
-            Layout.fillWidth: true
-            Layout.preferredHeight: 38 + (dialog.plan.partitions || []).length * 52
-            Layout.minimumHeight: Layout.preferredHeight
-            radius: 8
-            color: "#132d3a"
-            border.color: "#355362"
-            ColumnLayout {
-                anchors.fill: parent
-                spacing: 0
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 38
-                    color: "#1b3a49"
                     RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 14; anchors.rightMargin: 14
-                        Label { Layout.fillWidth: true; Layout.preferredWidth: parent.width * 0.27; text: qsTr("Device / partition"); color: "#aebfc8"; elide: Text.ElideRight }
-                        Label { Layout.fillWidth: true; Layout.preferredWidth: parent.width * 0.15; text: qsTr("Type"); color: "#aebfc8"; elide: Text.ElideRight }
-                        Label { Layout.fillWidth: true; Layout.preferredWidth: parent.width * 0.17; text: qsTr("Mount point"); color: "#aebfc8"; elide: Text.ElideRight }
-                        Label { Layout.fillWidth: true; Layout.preferredWidth: parent.width * 0.25; text: qsTr("Action"); color: "#aebfc8"; elide: Text.ElideRight }
-                        Label { Layout.preferredWidth: parent.width * 0.12; horizontalAlignment: Text.AlignRight; text: qsTr("Size"); color: "#aebfc8" }
+                        visible: !!dialog.plan.loading
+                        spacing: 10
+
+                        BusyIndicator {
+                            Layout.preferredWidth: 28
+                            Layout.preferredHeight: 28
+                            running: parent.visible
+                        }
+
+                        Label {
+                            text: qsTr("Reading partition layout…")
+                            color: "#9db0bb"
+                        }
                     }
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    spacing: 0
-                    Repeater {
-                        model: dialog.plan.partitions || []
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 52
-                            color: modelData.recordings ? "#173e43" : "transparent"
-                            border.color: "#28424e"
+
+                    Rectangle {
+                        width: parent.width
+                        height: chartContent.implicitHeight + 32
+                        visible: dialog.hasLayout
+                        radius: 11
+                        color: "#0e2431"
+                        border.color: dialog.panelBorder
+
+                        Column {
+                            id: chartContent
+                            x: 16
+                            y: 16
+                            width: parent.width - 32
+                            spacing: 16
+
                             RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 14; anchors.rightMargin: 14
-                                Label {
-                                    Layout.fillWidth: true
-                                    Layout.preferredWidth: parent.width * 0.27
-                                    text: qsTr("Partition %1 · %2").arg(modelData.number).arg(modelData.name)
-                                    color: "#e5edf2"
-                                    elide: Text.ElideRight
+                                width: parent.width
+                                spacing: 14
+
+                                RowLayout {
+                                    Layout.preferredWidth: Math.min(140, chartContent.width * 0.36)
+                                    Layout.maximumWidth: Math.min(148, chartContent.width * 0.36)
+                                    spacing: 12
+
+                                    Image {
+                                        Layout.preferredWidth: 28
+                                        Layout.preferredHeight: 34
+                                        source: "../icons/ui/storage-card.svg"
+                                        fillMode: Image.PreserveAspectFit
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        Label { text: qsTr("Target"); color: "#99b5c6" }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: dialog.targetName
+                                            textFormat: Text.PlainText
+                                            wrapMode: Text.Wrap
+                                            font.bold: true
+                                            color: "#f3f7fa"
+                                        }
+                                        Label { text: dialog.sizeText(dialog.diskBytes); color: "#99b5c6" }
+                                    }
                                 }
-                                Label { Layout.fillWidth: true; Layout.preferredWidth: parent.width * 0.15; text: modelData.filesystem; color: "#c1cfd5"; elide: Text.ElideRight }
-                                Label { Layout.fillWidth: true; Layout.preferredWidth: parent.width * 0.17; text: modelData.mountPoint || "—"; color: "#c1cfd5"; elide: Text.ElideRight }
-                                Label {
-                                    Layout.fillWidth: true
-                                    Layout.preferredWidth: parent.width * 0.25
-                                    text: modelData.action
-                                    color: modelData.recordings ? "#83d6bf" : "#aebfc8"
-                                    elide: Text.ElideRight
+
+                                Rectangle {
+                                    Layout.preferredWidth: 1
+                                    Layout.preferredHeight: 46
+                                    color: dialog.panelBorder
                                 }
-                                Label {
-                                    Layout.preferredWidth: parent.width * 0.12
-                                    horizontalAlignment: Text.AlignRight
-                                    text: dialog.sizeText(dialog.rowSize(modelData))
-                                    color: "#eef6f9"
-                                    font.bold: modelData.recordings
+
+                                Canvas {
+                                    id: partitionBar
+                                    objectName: "partitionBar"
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 38
+                                    property var segments: dialog.partitions.map(function(partition) {
+                                        return {size: dialog.partitionSize(partition), color: dialog.partitionColor(partition)}
+                                    }).concat([{size: dialog.freeBytes, color: "#9db8c6"}])
+                                    onSegmentsChanged: requestPaint()
+                                    onWidthChanged: requestPaint()
+                                    onHeightChanged: requestPaint()
+                                    onPaint: {
+                                        var ctx = getContext("2d")
+                                        ctx.clearRect(0, 0, width, height)
+                                        ctx.save()
+                                        ctx.beginPath()
+                                        ctx.roundedRect(0.5, 0.5, width - 1, height - 1, 6, 6)
+                                        ctx.clip()
+                                        var x = 0
+                                        for (var i = 0; i < segments.length; ++i) {
+                                            var blockWidth = segments[i].size / Math.max(1, dialog.diskBytes) * width
+                                            ctx.fillStyle = segments[i].color
+                                            ctx.fillRect(x, 0, Math.max(0, blockWidth - 0.9), height)
+                                            x += blockWidth
+                                        }
+                                        ctx.restore()
+                                        ctx.strokeStyle = "#8a9eac"
+                                        ctx.lineWidth = 1
+                                        ctx.stroke()
+                                    }
+                                }
+                            }
+
+                            GridLayout {
+                                id: legend
+                                objectName: "partitionLegend"
+                                width: parent.width
+                                columns: width >= 515 ? 3 : 2
+                                columnSpacing: 24
+                                rowSpacing: 6
+                                readonly property int entriesPerColumn: Math.ceil((dialog.partitions.length + 1) / columns)
+
+                                Repeater {
+                                    model: dialog.partitions.concat([{name: qsTr("Free space"), free: true}])
+                                    RowLayout {
+                                        Layout.row: index % legend.entriesPerColumn
+                                        Layout.column: Math.floor(index / legend.entriesPerColumn)
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        spacing: 6
+
+                                        Rectangle {
+                                            Layout.preferredWidth: 10
+                                            Layout.preferredHeight: 10
+                                            radius: 5
+                                            color: modelData.free ? "#9db8c6" : dialog.partitionColor(modelData)
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            elide: Text.ElideRight
+                                            text: modelData.name
+                                            textFormat: Text.PlainText
+                                            color: "#edf4f8"
+                                        }
+                                        Label {
+                                            text: dialog.sizeText(modelData.free ? dialog.freeBytes : dialog.partitionSize(modelData))
+                                            color: "#99b5c6"
+                                        }
+                                    }
+                                }
+                            }
+
+                            Flow {
+                                width: parent.width
+                                height: childrenRect.height
+                                visible: dialog.canResizeImage
+                                spacing: 16
+
+                                RowLayout {
+                                    spacing: 6
+                                    Label { text: qsTr("System") }
+                                    SpinBox {
+                                        objectName: "systemPartitionSize"
+                                        from: dialog.originalSystemMiB
+                                        to: 2147483647
+                                        stepSize: dialog.systemStepMiB
+                                        value: dialog.systemMiB
+                                        editable: true
+                                        Accessible.name: qsTr("System partition size in MiB")
+                                        onValueModified: dialog.systemMiB = value
+                                    }
+                                    Label { text: qsTr("MiB"); color: "#99b5c6" }
+                                }
+
+                                RowLayout {
+                                    spacing: 6
+                                    Label { text: qsTr("Configuration") }
+                                    SpinBox {
+                                        objectName: "configPartitionSize"
+                                        from: 64
+                                        to: 2147483647
+                                        value: dialog.configMiB
+                                        editable: true
+                                        Accessible.name: qsTr("Configuration partition size in MiB")
+                                        onValueModified: dialog.configMiB = value
+                                    }
+                                    Label { text: qsTr("MiB"); color: "#99b5c6" }
+                                }
+                            }
+
+                            Label {
+                                width: parent.width
+                                visible: dialog.canResizeImage && !dialog.sizesFit
+                                text: dialog.systemSizeAligned ? qsTr("The selected sizes do not fit on this device.")
+                                                               : qsTr("Increase the system size in %1 MiB steps.").arg(dialog.systemStepMiB)
+                                wrapMode: Text.Wrap
+                                color: "#ffb284"
+                            }
+                        }
+                    }
+
+                    Label {
+                        objectName: "partitionPlanText"
+                        width: parent.width
+                        visible: !dialog.plan.loading && text.length > 0
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        text: dialog.partitions.length ? (dialog.plan.detail || "") : (dialog.plan.text || "")
+                        color: "#d0dce1"
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: recordingControls.implicitHeight + 16
+                        visible: dialog.canAdjust || !!dialog.recordingsPartition
+                        radius: 11
+                        color: "#102632"
+                        border.color: dialog.panelBorder
+
+                        Column {
+                            id: recordingControls
+                            x: 14
+                            y: 8
+                            width: parent.width - 28
+                            spacing: 4
+
+                            RowLayout {
+                                width: parent.width
+                                spacing: 12
+
+                                CheckBox {
+                                    objectName: "manualPartitioning"
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: recordingControls.width * 0.39
+                                    Layout.maximumWidth: recordingControls.width * 0.42
+                                    visible: dialog.canAdjust
+                                    text: qsTr("Set recordings size")
+                                    checked: !dialog.automaticPartitioning
+                                    onToggled: dialog.automaticPartitioning = !checked
+                                }
+
+                                Rectangle {
+                                    visible: dialog.canAdjust
+                                    Layout.preferredWidth: 1
+                                    Layout.preferredHeight: 33
+                                    color: dialog.panelBorder
+                                }
+
+                                Canvas {
+                                    Layout.preferredWidth: 26
+                                    Layout.preferredHeight: 30
+                                    onPaint: {
+                                        var ctx = getContext("2d")
+                                        ctx.clearRect(0, 0, width, height)
+                                        ctx.strokeStyle = "#ffa53c"
+                                        ctx.lineWidth = 2.4
+                                        ctx.beginPath()
+                                        ctx.ellipse(2, 3, width - 4, 9)
+                                        ctx.moveTo(2, 8)
+                                        ctx.lineTo(2, 22)
+                                        ctx.quadraticCurveTo(width / 2, 33, width - 2, 22)
+                                        ctx.lineTo(width - 2, 8)
+                                        ctx.moveTo(2, 15)
+                                        ctx.quadraticCurveTo(width / 2, 26, width - 2, 15)
+                                        ctx.stroke()
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 1
+                                    Label { text: qsTr("Recordings"); color: "#99b5c6"; font.pixelSize: 11 }
+                                    Label {
+                                        text: dialog.sizeText(dialog.recordingsPartition ?
+                                            dialog.partitionSize(dialog.recordingsPartition) :
+                                            (dialog.automaticPartitioning ? dialog.maximumRecordingsMiB * 1048576 : dialog.selectedRecordingsBytes))
+                                        font.pixelSize: 22
+                                        font.bold: true
+                                        color: "#f3f7fa"
+                                    }
+                                }
+
+                                ModernActionButton {
+                                    visible: dialog.canAdjust
+                                    implicitWidth: 38
+                                    implicitHeight: 38
+                                    text: "✎"
+                                    Accessible.name: qsTr("Edit recordings size")
+                                    onClicked: {
+                                        dialog.automaticPartitioning = false
+                                        recordingsSlider.forceActiveFocus()
+                                    }
+                                }
+                            }
+
+                            RowLayout {
+                                width: parent.width
+                                visible: dialog.canAdjust && !dialog.automaticPartitioning
+
+                                Slider {
+                                    id: recordingsSlider
+                                    objectName: "recordingsSizeSlider"
+                                    Layout.fillWidth: true
+                                    from: 64
+                                    to: Math.max(64, dialog.maximumRecordingsMiB)
+                                    stepSize: 1
+                                    snapMode: Slider.SnapAlways
+                                    value: dialog.selectedRecordingsMiB
+                                    onMoved: dialog.selectedRecordingsMiB = Math.round(value)
+                                    Accessible.name: qsTr("Recordings size")
                                 }
                             }
                         }
                     }
                 }
             }
-        }
 
-        Label {
-            objectName: "partitionPlanText"
-            Layout.fillWidth: true
-            visible: !dialog.hasPartitions || (!!text && !dialog.canAdjust)
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-            text: dialog.plan.loading ? qsTr("Reading partition layout…")
-                                      : (dialog.hasPartitions ? (dialog.plan.detail || "") : (dialog.plan.text || ""))
-            color: "#d0dce1"
-        }
-
-        ColumnLayout {
-            Layout.fillWidth: true
-            visible: dialog.canAdjust
-            spacing: 4
-            Label { text: qsTr("Recordings storage"); font.bold: true; color: "#eef6f9" }
-            RadioButton {
-                objectName: "automaticPartitioning"
-                text: qsTr("Automatic (recommended)")
-                checked: dialog.automaticPartitioning
-                onClicked: dialog.automaticPartitioning = true
-            }
-            RadioButton {
-                objectName: "manualPartitioning"
-                text: qsTr("Adjust size")
-                enabled: dialog.canAdjust
-                checked: !dialog.automaticPartitioning
-                onClicked: dialog.automaticPartitioning = false
-            }
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            visible: dialog.canAdjust && !dialog.automaticPartitioning
-            Label { text: qsTr("RECORDINGS size"); color: "#c7d4db" }
-            Slider {
-                id: recordingSizeSlider
-                objectName: "recordingsSizeSlider"
+            Rectangle {
                 Layout.fillWidth: true
-                from: 64
-                to: Math.max(64, dialog.maximumRecordingsMiB)
-                stepSize: 1
-                snapMode: Slider.SnapAlways
-                value: dialog.selectedRecordingsMiB
-                onMoved: dialog.selectedRecordingsMiB = Math.round(value)
-            }
-            Label {
-                Layout.preferredWidth: 100
-                horizontalAlignment: Text.AlignRight
-                text: dialog.sizeText(dialog.selectedRecordingsMiB * 1024 * 1024)
-                color: "#eef6f9"
-            }
-        }
+                implicitHeight: confirmation.implicitHeight + 20
+                visible: dialog.canErase
+                radius: 11
+                color: "#14232f"
+                border.color: dialog.panelBorder
 
-        Label {
-            Layout.fillWidth: true
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-            visible: dialog.canAdjust
-            text: qsTr("Adjusting RECORDINGS leaves the remaining capacity unallocated.")
-            color: "#a9bac5"
-        }
+                RowLayout {
+                    id: confirmation
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    spacing: 12
+
+                    Canvas {
+                        Layout.preferredWidth: 28
+                        Layout.preferredHeight: 28
+                        onPaint: {
+                            var ctx = getContext("2d")
+                            ctx.clearRect(0, 0, width, height)
+                            ctx.strokeStyle = "#ff6755"
+                            ctx.lineWidth = 2
+                            ctx.lineJoin = "round"
+                            ctx.lineCap = "round"
+                            ctx.beginPath()
+                            ctx.moveTo(width / 2, 3)
+                            ctx.lineTo(width - 2, height - 4)
+                            ctx.lineTo(2, height - 4)
+                            ctx.closePath()
+                            ctx.moveTo(width / 2, 10)
+                            ctx.lineTo(width / 2, 16)
+                            ctx.moveTo(width / 2, 20)
+                            ctx.lineTo(width / 2, 20.4)
+                            ctx.stroke()
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("All data on %1 will be erased.").arg(dialog.targetName)
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        font.pixelSize: 14
+                        color: "#edf4f8"
+                    }
+
+                    Rectangle {
+                        Layout.preferredWidth: 1
+                        Layout.preferredHeight: 34
+                        color: dialog.panelBorder
+                    }
+
+                    ModernActionButton {
+                        objectName: "eraseAndWrite"
+                        Layout.preferredWidth: Math.max(150, implicitWidth + 28)
+                        Layout.preferredHeight: 41
+                        enabled: dialog.sizesFit
+                        primary: true
+                        text: qsTr("Erase and write")
+                        onClicked: dialog.accept()
+
+                        Image {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 11
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 18
+                            height: 18
+                            source: "../icons/ui/write.svg"
+                            fillMode: Image.PreserveAspectFit
+                        }
+                    }
+                }
+            }
+
+            Item { Layout.fillHeight: true }
         }
     }
 }

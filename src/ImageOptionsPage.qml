@@ -24,7 +24,6 @@ Rectangle {
     property bool configurationApplied: false
     property bool existingDeviceMode: false
     property bool picoDefaultsMode: false
-    property bool picoEthernetSelected: false
     property string existingDeviceName: ""
     property string platformHint: ""
     property string imageNameHint: ""
@@ -762,7 +761,6 @@ Rectangle {
                 }
                 SettingsSection {
                     title: qsTr("Additional options")
-                    description: qsTr("Optional development and system behavior.")
                     iconSource: "icons/ui/configure-write.svg"
                     id: miscSettings
                     width: settingsGrid.cardWidth
@@ -798,19 +796,12 @@ Rectangle {
                         }
 
                         ImCheckBox {
-                            id: disableEthernetLinkCheck
-                            text: qsTr("Enable Ethernet link")
+                            objectName: "ethernetLinkCheck"
+                            text: page.picoDefaultsMode
+                                  ? qsTr("Enable Ethernet link over USB")
+                                  : qsTr("Enable Ethernet link")
                             checked: !disableEthernetLink
-                            onClicked: disableEthernetLink = !checked
-                        }
-
-                        Label {
-                            Layout.fillWidth: true
-                            Layout.maximumWidth: parent.width
-                            text: qsTr("Use Ethernet for OpenHD video and telemetry. Off by default; LAN access remains available.")
-                            color: "#83a3b5"
-                            wrapMode: Text.WordWrap
-                            font.pixelSize: 10
+                            onToggled: disableEthernetLink = !checked
                         }
 
                         ImCheckBox {
@@ -823,21 +814,6 @@ Rectangle {
                             text: qsTr("Eject the target when finished")
                             checked: eject
                             onClicked: eject = checked
-                        }
-
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.topMargin: 6
-                            height: 1
-                            color: "#315267"
-                        }
-
-                        Label {
-                            Layout.fillWidth: true
-                            Layout.maximumWidth: parent.width
-                            text: qsTr("These options are applied while preparing and writing the image.")
-                            color: "#83a3b5"
-                            wrapMode: Text.WordWrap
                         }
 
                     }
@@ -1107,7 +1083,7 @@ Rectangle {
         eject = imageWriter.getBoolSetting("eject")
         qopenhdConfPath = normalizeLocalFilePath(imageWriter.getValue("qopenhdConfPath"))
         mapboxApiKey = imageWriter.getValue("mapboxApiKey")
-        disableEthernetLink = picoDefaultsMode ? !picoEthernetSelected : imageWriter.getBoolSetting("disableEthernetLink")
+        disableEthernetLink = imageWriter.getBoolSetting("disableEthernetLink")
         premiumCertificatePath = normalizeLocalFilePath(imageWriter.getValue("premiumCertificatePath"))
         premiumCertificateError = ""
 

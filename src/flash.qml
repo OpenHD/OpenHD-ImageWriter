@@ -73,7 +73,6 @@ Rectangle {
     property bool selectedTargetIsComputeModule: false
     property bool selectedTargetIsRv1106: false
     property string selectedImagePlatform: ""
-    property bool picoEthernetLink: false
     readonly property bool selectedImageRequiresRockchip: selectedImagePlatform === "x21"
     readonly property string selectedImageIdentity: (selectedImagePlatform + " " + osbutton.text).toLowerCase()
     readonly property bool usesRv1106Defaults: {
@@ -1472,9 +1471,6 @@ Rectangle {
         profileIcon: fleetControlSignedIn ? fleetControlProfileIcon : ""
         configurationAvailable: true
         configurationRequired: !usesRv1106Defaults
-        picoUsbOptions: usesRv1106Defaults
-        picoEthernetEnabled: window.picoEthernetLink
-        onPicoEthernetToggled: function(enabled) { window.picoEthernetLink = enabled }
         configurationComplete: (fleetControlSignedIn && fleetControlProfileName.length > 0 && useProfileSettings) || optionsPage.configurationApplied
         onCreateProfileRequested: if (mainWindow) mainWindow.createFleetProfileFromFlash()
         onProfileSelected: function(profile) {
@@ -1528,7 +1524,6 @@ Rectangle {
     }
 
     function openImageSelector() {
-        picoEthernetLink = false
         while (osswipeview.currentIndex > 0)
             osswipeview.decrementCurrentIndex()
         imageCatalog.categorySelected = ""
@@ -1579,9 +1574,10 @@ Rectangle {
         imageWriter.stopDriveListPolling()
     }
 
-    function acceptPartitionReview(recordingsSizeBytes) {
+    function acceptPartitionReview(recordingsSizeBytes, systemSizeBytes, configSizeBytes) {
         reviewingOperation = false
         imageWriter.setRecordingsSizeBytes(recordingsSizeBytes)
+        imageWriter.setImagePartitionSizes(systemSizeBytes || 0, configSizeBytes || 0)
         // Let the main-window modal release its input grab before beginning
         // decompression and physical-device I/O.
         Qt.callLater(function() {
@@ -1620,9 +1616,8 @@ Rectangle {
             imageWriter.setSetting("platform", "luckfox-pico")
             imageWriter.setSetting("sbc", "rockchip-rv")
             imageWriter.setSetting("bootType", "Air")
-            imageWriter.setSetting("disableEthernetLink", !picoEthernetLink)
-            imageWriter.setSetting("picoUsbEthernetOnly", picoEthernetLink && !optionsPage.configurationApplied)
-            imageWriter.setSetting("useSettings", picoEthernetLink || optionsPage.configurationApplied)
+            imageWriter.setSetting("picoUsbEthernetOnly", false)
+            imageWriter.setSetting("useSettings", optionsPage.configurationApplied)
         }
 
         completionHandled = false
@@ -2153,12 +2148,8 @@ Rectangle {
     ImageOptionsPage {
         id: optionsPage
         picoDefaultsMode: window.usesRv1106Defaults
-        picoEthernetSelected: window.picoEthernetLink
         platformHint: picoDefaultsMode ? "luckfox-pico" : selectedImagePlatform
         imageNameHint: osbutton.text
-        onConfigurationSaved: {
-            if (window.usesRv1106Defaults) window.picoEthernetLink = !imageWriter.getBoolSetting("disableEthernetLink")
-        }
     }
 
     function resetDownloadTracking() {
@@ -2740,8 +2731,6 @@ Rectangle {
         if (imageWriter.readyToWrite()) {
             writebutton.enabled = true
             reviewingOperation = true
-            // Luckfox has the same full configuration screen as other boards.
-            // Present it directly instead of showing only the USB shortcut.
             if (usesRv1106Defaults && !optionsPage.configurationApplied)
                 optionsPage.openPage()
         } else {

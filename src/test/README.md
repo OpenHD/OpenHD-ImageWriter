@@ -30,6 +30,7 @@ The Pico USB option also has a focused QML interaction test:
 Backend tests cover the 79 MiB Pico NAND UBI configuration reservation, reject
 oversized capsules before writing, and verify that UBIFS and volume-table
 bytes remain unchanged. The RV1106 factory-camera flow retains its defaults
-while allowing USB Ethernet to be selected on the review page.
+when proceeding without configuration. USB Ethernet can be enabled under
+Additional options on the Configure image page.
 The `Backend tests` GitHub Actions workflow runs the same standalone suite on
 Windows, Ubuntu, and macOS.

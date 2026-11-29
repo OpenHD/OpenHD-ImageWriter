@@ -19,6 +19,7 @@
 #include "rockchipdevice.h"
 #include "nxpflashthread.h"
 #include "partitionimagereader.h"
+#include "picodiskresize.h"
 #include <random>
 #include <QDir>
 #include <QFile>
@@ -321,6 +322,7 @@ void ImageWriter::setSrc(const QUrl &url, quint64 downloadLen, quint64 extrLen, 
 {
     cancelPartitionPlan();
     _recordingsSizeBytes = 0;
+    setImagePartitionSizes(0, 0);
     _src = url;
     _downloadLen = downloadLen;
     _extrLen = extrLen;
@@ -346,6 +348,7 @@ void ImageWriter::setDst(const QString &device, quint64 deviceSize)
 {
     cancelPartitionPlan();
     _recordingsSizeBytes = 0;
+    setImagePartitionSizes(0, 0);
     _dst = device;
     _devLen = deviceSize;
 }
@@ -624,12 +627,21 @@ QVariantMap ImageWriter::createPartitionPlan(const QUrl &source, const QUrl &inp
     result["partitions"] = partitions;
     result["recordingsMaxBytes"] = QVariant::fromValue<qulonglong>(recordingMaxBytes);
     result["recordingsEditable"] = recordingMaxBytes >= 64ULL * 1024 * 1024;
+    result["systemConfigEditable"] = input.isLocalFile() && recordingMaxBytes &&
+        PicoDiskResize::available() && PicoDiskResize::supports(first, imageSize);
+    result["maximumPartitionGrowthBytes"] = QVariant::fromValue<qulonglong>(capacity - imageSize);
     return result;
 }
 
 void ImageWriter::setRecordingsSizeBytes(quint64 sizeBytes)
 {
     _recordingsSizeBytes = sizeBytes;
+}
+
+void ImageWriter::setImagePartitionSizes(quint64 systemBytes, quint64 configBytes)
+{
+    _systemSizeBytes = systemBytes;
+    _configSizeBytes = configBytes;
 }
 
 /* Start writing */
@@ -639,9 +651,15 @@ void ImageWriter::startWrite()
 
     if (!readyToWrite() || isWriting())
         return;
+    const bool resize = _systemSizeBytes || _configSizeBytes;
+    if (resize && (_dst.contains(QStringLiteral("rockusb")) || _dst.startsWith(QStringLiteral("nxpusb:")) ||
+                   _src.toString() == QStringLiteral("internal://format") || isOhdFile(_src))) {
+        onError(tr("The selected target and image do not support resizing."));
+        return;
+    }
 
     // Reject invalid local image layouts before any target preparation/erase.
-    if (_src.isLocalFile() && QFileInfo(_src.toLocalFile()).suffix().compare("img", Qt::CaseInsensitive) == 0 &&
+    if (!resize && _src.isLocalFile() && QFileInfo(_src.toLocalFile()).suffix().compare("img", Qt::CaseInsensitive) == 0 &&
         !_dst.startsWith(QStringLiteral("rockusb:")) && !_dst.startsWith(QStringLiteral("nxpusb:"))) {
         const std::atomic_bool cancelled(false);
         const auto plan = createPartitionPlan(_src, _src, _dst, _devLen, _extrLen,
@@ -754,9 +772,17 @@ void ImageWriter::startWrite()
         urlstr = QUrl::fromLocalFile(cachedFile).toString(_src.FullyEncoded).toLatin1();
     }
 
+    if (resize && (!QUrl(urlstr).isLocalFile() || _multipleFilesInZip))
+    {
+        onError(tr("Select a local disk image to change partition sizes."));
+        return;
+    }
     if (QUrl(urlstr).isLocalFile())
     {
-        _thread = new LocalFileExtractThread(urlstr, _dst.toLatin1(), _expectedHash, this);
+        auto *local = new LocalFileExtractThread(urlstr, _dst.toLatin1(), _expectedHash, this);
+        if (resize)
+            local->setPicoPartitionSizes(_systemSizeBytes, _configSizeBytes, _devLen, _extrLen, compressed);
+        _thread = local;
     }
     else if (compressed)
     {
@@ -785,7 +811,7 @@ void ImageWriter::startWrite()
     _thread->setRecordingsSizeBytes(_recordingsSizeBytes);
     _thread->setUserAgent(QString("Mozilla/5.0 rpi-imager/%1").arg(constantVersion()).toUtf8());
 
-    if (!_expectedHash.isEmpty() && !QFileInfo::exists(cachedFile) && _cachingEnabled)
+    if (!resize && !_expectedHash.isEmpty() && !QFileInfo::exists(cachedFile) && _cachingEnabled)
     {
         {
             QStorageInfo si(QStandardPaths::writableLocation(QStandardPaths::CacheLocation));

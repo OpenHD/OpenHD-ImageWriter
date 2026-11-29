@@ -81,6 +81,7 @@ public:
     Q_INVOKABLE void requestPartitionPlan();
     Q_INVOKABLE void cancelPartitionPlan();
     Q_INVOKABLE void setRecordingsSizeBytes(quint64 sizeBytes);
+    Q_INVOKABLE void setImagePartitionSizes(quint64 systemBytes, quint64 configBytes);
 
     /* Cancel write */
     Q_INVOKABLE void cancelWrite();
@@ -265,6 +266,7 @@ protected:
     QByteArray _expectedHash, _cachedFileHash, _cmdline, _config, _initFormat;
     quint64 _downloadLen, _extrLen, _devLen, _dlnow, _writenow, _verifynow;
     quint64 _recordingsSizeBytes = 0;
+    quint64 _systemSizeBytes = 0, _configSizeBytes = 0;
     DriveListModel _drivelist;
     QQmlApplicationEngine *_engine;
     QTimer _polltimer, _networkchecktimer;

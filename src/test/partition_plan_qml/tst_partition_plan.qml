@@ -22,19 +22,19 @@ Item {
             tryCompare(plan, "opened", true)
             compare(confirmed.count, 0)
             verify(findChild(plan, "partitionPlanText").text.indexOf("RECORDINGS") >= 0)
-            verify(plan.standardButton(Dialog.Ok).visible)
-            mouseClick(plan.standardButton(Dialog.Cancel))
+            verify(findChild(plan, "eraseAndWrite").visible)
+            mouseClick(findChild(plan, "partitionReviewBack"))
             compare(confirmed.count, 0)
         }
         function test_loading_plan_disables_writing_until_ready() {
             plan.plan = ({loading: true})
             plan.openPopup()
             tryCompare(plan, "opened", true)
-            verify(plan.standardButton(Dialog.Ok) === null)
+            verify(!findChild(plan, "eraseAndWrite").visible)
             plan.plan = ({ok: true, text: "The image supplies the partition layout.",
                 recordingsMaxBytes: 128 * 1024 * 1024, recordingsEditable: true})
-            verify(plan.standardButton(Dialog.Ok).visible)
-            compare(plan.standardButton(Dialog.Ok).text, "Erase and write")
+            verify(findChild(plan, "eraseAndWrite").visible)
+            compare(findChild(plan, "eraseAndWrite").text, "Erase and write")
             verify(plan.canAdjust)
             plan.automaticPartitioning = false
             compare(plan.selectedRecordingsBytes, 128 * 1024 * 1024)
@@ -43,9 +43,41 @@ Item {
             plan.plan = ({ok: false, text: "Invalid image layout. Nothing has been written."})
             plan.openPopup()
             tryCompare(plan, "opened", true)
-            verify(plan.standardButton(Dialog.Ok) === null)
-            verify(plan.standardButton(Dialog.Close).visible)
+            verify(!findChild(plan, "eraseAndWrite").visible)
+            verify(findChild(plan, "partitionReviewBack").visible)
             compare(confirmed.count, 0)
+        }
+        function test_system_and_config_sizes_update_the_graph() {
+            var mib = 1024 * 1024
+            plan.plan = ({loading: true})
+            plan.openPopup()
+            tryCompare(plan, "opened", true)
+            plan.plan = ({
+                ok: true, diskBytes: 4096 * mib, systemConfigEditable: true,
+                maximumPartitionGrowthBytes: 2048 * mib,
+                recordingsMaxBytes: 2816 * mib, recordingsEditable: true,
+                partitions: [
+                    {name: "rootfs", sizeBytes: 1024 * mib},
+                    {name: "ohd_config", sizeBytes: 256 * mib},
+                    {name: "RECORDINGS", sizeBytes: 2816 * mib, recordings: true}
+                ]
+            })
+            var system = findChild(plan, "systemPartitionSize")
+            var config = findChild(plan, "configPartitionSize")
+            tryCompare(system, "value", 1024)
+            tryCompare(config, "value", 256)
+            system.forceActiveFocus()
+            keyClick(Qt.Key_Up)
+            config.forceActiveFocus()
+            keyClick(Qt.Key_Down)
+            compare(plan.selectedSystemBytes, 1152 * mib)
+            compare(plan.selectedConfigBytes, 255 * mib)
+            compare(plan.freeBytes, 0)
+            compare(plan.partitionSize(plan.partitions[0]), 1152 * mib)
+            compare(plan.partitionSize(plan.partitions[1]), 255 * mib)
+            compare(plan.partitionSize(plan.partitions[2]), 2689 * mib)
+            mouseClick(findChild(plan, "eraseAndWrite"))
+            compare(confirmed.count, 1)
         }
         function test_layout_can_adjust_recordings_size() {
             plan.plan = ({
@@ -72,20 +104,20 @@ Item {
             compare(plan.selectedRecordingsBytes, 896 * 1024 * 1024)
             plan.selectedRecordingsMiB = 128
             compare(plan.selectedRecordingsBytes, 128 * 1024 * 1024)
-            compare(plan.freeBytes(), 768 * 1024 * 1024)
+            compare(plan.freeBytes, 768 * 1024 * 1024)
             var slider = findChild(plan, "recordingsSizeSlider")
             verify(slider.visible)
             slider.forceActiveFocus()
             keyClick(Qt.Key_Right)
             compare(plan.selectedRecordingsBytes, 129 * 1024 * 1024)
         }
-        function test_review_scrolls_all_rows_and_recordings_controls_into_view() {
+        function test_review_shows_graph_without_table_and_keeps_controls_visible() {
             var partitions = []
             for (var i = 1; i <= 16; ++i) {
                 var recordings = i === 16
                 partitions.push({
                     number: i,
-                    name: recordings ? "RECORDINGS" : "Linux filesystem",
+                    name: recordings || i === 15 ? "RECORDINGS" : i === 2 ? "ohd_config" : "Image data",
                     filesystem: recordings ? "FAT32" : "Image data",
                     mountPoint: i === 1 ? "/" : "",
                     action: recordings ? "Created by ImageWriter" : "Kept from image",
@@ -98,16 +130,14 @@ Item {
                 partitions: partitions})
             plan.openPopup()
             tryCompare(plan, "opened", true)
-            compare(plan.width, testRoot.width - 2 * plan.margins)
-            compare(plan.height, testRoot.height - 2 * plan.margins)
-            tryCompare(findChild(plan, "partitionTable"), "height", 38 + partitions.length * 52)
+            compare(plan.width, testRoot.width)
+            compare(plan.height, testRoot.height)
+            verify(findChild(plan, "partitionBar").visible)
+            verify(findChild(plan, "partitionLegend").visible)
+            compare(findChild(plan, "partitionTable"), null)
             var scroll = findChild(plan, "partitionReviewScroll")
-            tryVerify(function() { return scroll.contentHeight > scroll.height })
             var manual = findChild(plan, "manualPartitioning")
-            verify(manual.mapToItem(scroll, 0, 0).y >= scroll.height)
-            mouseWheel(scroll, scroll.width / 2, scroll.height / 2, 0, -120)
-            tryVerify(function() { return scroll.contentY > 0 })
-            scroll.contentY = scroll.contentHeight - scroll.height
+            scroll.contentY = Math.max(0, scroll.contentHeight - scroll.height)
             verify(manual.mapToItem(scroll, 0, manual.height).y <= scroll.height)
             var beforeAdjusting = scroll.contentHeight
             mouseClick(manual)
@@ -117,9 +147,8 @@ Item {
             verify(slider.visible)
             tryVerify(function() { return slider.mapToItem(scroll, 0, slider.height).y <= scroll.height })
             compare(scroll.contentWidth, scroll.width)
-            var erase = plan.standardButton(Dialog.Ok)
-            var cancel = plan.standardButton(Dialog.Cancel)
-            verify(erase.visible && cancel.visible)
+            var erase = findChild(plan, "eraseAndWrite")
+            verify(erase.visible)
             verify(erase.mapToItem(testRoot, erase.width, erase.height).x <= testRoot.width)
             verify(erase.mapToItem(testRoot, erase.width, erase.height).y <= testRoot.height)
             mouseClick(erase)
