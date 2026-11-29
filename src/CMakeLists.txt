@@ -507,7 +507,7 @@ if(OPENHD_GO_EXECUTABLE AND OPENHD_GO_VERSION_NUMBER VERSION_GREATER_EQUAL "1.27
     endif()
     add_custom_command(OUTPUT "${FS_RESIZE_FILE}"
         COMMAND ${CMAKE_COMMAND} -E env ${FS_RESIZE_ENV}
-            "${OPENHD_GO_EXECUTABLE}" build -mod=readonly -trimpath -o "${FS_RESIZE_FILE}" .
+            "${OPENHD_GO_EXECUTABLE}" build -buildvcs=false -mod=readonly -trimpath -o "${FS_RESIZE_FILE}" .
         WORKING_DIRECTORY "${FS_RESIZE_MODULE}"
         DEPENDS "${FS_RESIZE_MODULE}/main.go" "${FS_RESIZE_MODULE}/go.mod" "${FS_RESIZE_MODULE}/go.sum"
         VERBATIM)
