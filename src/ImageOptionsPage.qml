@@ -59,6 +59,7 @@ Rectangle {
     property int displayConnector: 0
     property bool displayForceHotplug: false
     readonly property bool piHdmiBootSettings: !existingDeviceMode && sbc === "rpi"
+    readonly property bool hdmiHotplugAvailable: piHdmiBootSettings || (!existingDeviceMode && sbc === "zero3w")
     readonly property bool piSecondHdmiPort: ["rpi4", "cm4", "rpi5", "rpi400", "rpi500", "cm5"].indexOf(platform) >= 0
     property string mode
     property string hotSpot
@@ -316,7 +317,8 @@ Rectangle {
                                 onActivated: displayConnector = currentIndex
                             }
                             ImCheckBox {
-                                visible: piHdmiBootSettings
+                                objectName: "forceHdmiOutput"
+                                visible: hdmiHotplugAvailable
                                 text: qsTr("Force HDMI output")
                                 checked: displayForceHotplug
                                 onToggled: displayForceHotplug = checked
@@ -1315,7 +1317,7 @@ Rectangle {
         imageWriter.setSetting("ipCameraBitrate", ipCameraBitrate)
         imageWriter.setSetting("displayForceMode", displayForceMode)
         imageWriter.setSetting("displayConnector", piHdmiBootSettings && piSecondHdmiPort ? displayConnector : 0)
-        imageWriter.setSetting("displayForceHotplug", piHdmiBootSettings && displayForceHotplug)
+        imageWriter.setSetting("displayForceHotplug", hdmiHotplugAvailable && displayForceHotplug)
         imageWriter.setSetting("displayWidth", displayWidth)
         imageWriter.setSetting("displayHeight", displayHeight)
         imageWriter.setSetting("displayRefreshHz", displayRefreshHz)

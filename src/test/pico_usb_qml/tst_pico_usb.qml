@@ -66,6 +66,16 @@ Item {
             })
             options.platform = "rpi3"
             verify(!findChild(card, "hdmiConnector").visible)
+            options.sbc = "zero3w"
+            options.platform = "zero3w"
+            var hotplug = findChild(card, "forceHdmiOutput")
+            verify(hotplug.visible)
+            verify(!findChild(card, "hdmiConnector").visible)
+            options.displayForceMode = false
+            verify(!hotplug.visible)
+            options.displayForceMode = true
+            options.bootType = "Air"
+            verify(!card.visible)
             options.close()
             options.displayForceMode = false
             options.displayWidth = originalWidth

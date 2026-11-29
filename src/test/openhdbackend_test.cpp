@@ -320,6 +320,49 @@ bool testPiGroundHdmiConfiguration()
                  "Repeated Pi KMS customization changed the boot files");
 }
 
+bool testZero3wGroundHdmiConfiguration()
+{
+    QTemporaryDir directory;
+    QSettings settings(directory.filePath("writer.ini"), QSettings::IniFormat);
+    settings.setValue("sbc", "zero3w");
+    settings.setValue("platform", "zero3w");
+    settings.setValue("bootType", "Ground");
+    settings.setValue("displayForceMode", true);
+    settings.setValue("displayWidth", 1280);
+    settings.setValue("displayHeight", 720);
+    settings.setValue("displayRefreshHz", 50);
+    settings.setValue("displayConnector", 1);
+    settings.setValue("displayForceHotplug", true);
+    if (!check(OpenHDImageCustomizer::apply(directory.path(), settings).succeeded(),
+               "Zero 3W display settings could not be written to its settings volume"))
+        return false;
+    QFile provisioned(directory.filePath("openhd/settings.json"));
+    if (!check(provisioned.open(QIODevice::ReadOnly), "Zero 3W settings file is missing"))
+        return false;
+    const auto manual = QJsonDocument::fromJson(provisioned.readAll()).object();
+    if (!check(manual.value("display_force_mode").toBool() &&
+               manual.value("display_force_hotplug").toBool() &&
+               manual.value("display_connector") == "HDMI-A-1" &&
+               manual.value("display_width").toInt() == 1280 &&
+               manual.value("display_height").toInt() == 720 &&
+               manual.value("display_refresh_hz").toInt() == 50,
+               "Zero 3W Ground HDMI settings were not serialized"))
+        return false;
+    settings.setValue("displayForceHotplug", false);
+    const auto withoutHotplug = OpenHDImageCustomizer::buildSettings(settings);
+    if (!check(withoutHotplug.value("display_force_hotplug") == QJsonValue(false),
+               "Zero 3W hotplug off was not sent explicitly"))
+        return false;
+    settings.setValue("displayForceMode", false);
+    const auto automatic = OpenHDImageCustomizer::buildSettings(settings);
+    settings.setValue("bootType", "Air");
+    settings.setValue("displayForceMode", true);
+    const auto air = OpenHDImageCustomizer::buildSettings(settings);
+    return check(automatic.value("display_force_mode") == QJsonValue(false) &&
+                 !automatic.contains("display_force_hotplug") && !air.contains("display_force_mode"),
+                 "Zero 3W Automatic or Air leaked manual HDMI settings");
+}
+
 bool testGroundOfflineMapInstall()
 {
     QTemporaryDir temporaryDirectory;
@@ -1403,6 +1446,7 @@ int main(int argc, char *argv[])
     failures += testCustomizationInstall() ? 0 : 1;
     failures += testBootSplashPreparation() ? 0 : 1;
     failures += testPiGroundHdmiConfiguration() ? 0 : 1;
+    failures += testZero3wGroundHdmiConfiguration() ? 0 : 1;
     failures += testGroundOfflineMapInstall() ? 0 : 1;
     failures += testInvalidCertificateRejected() ? 0 : 1;
     failures += testStorageSelection() ? 0 : 1;

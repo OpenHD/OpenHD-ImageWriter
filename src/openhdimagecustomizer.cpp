@@ -308,6 +308,8 @@ QJsonObject OpenHDImageCustomizer::buildSettings(const QSettings &settings)
             openhdSettings.insert("display_height", displayHeight);
             openhdSettings.insert("display_refresh_hz", displayRefreshHz);
             openhdSettings.insert("display_connector", QStringLiteral("HDMI-A-%1").arg(sbc == "rpi" ? piHdmiPort(settings) + 1 : 1));
+            if (sbc == "zero3w")
+                openhdSettings.insert("display_force_hotplug", settings.value("displayForceHotplug").toBool());
         }
     }
 
