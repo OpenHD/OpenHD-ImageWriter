@@ -44,6 +44,14 @@ Item {
             var widthField = findChild(card, "displayWidthField")
             verify(card.visible && !widthField.visible)
             options.displayForceMode = true
+            var originalWidth = options.displayWidth
+            options.displayWidth = 1234
+            compare(widthField.currentText, "1234")
+            var preset = widthField.model.indexOf(1280)
+            verify(preset >= 0)
+            widthField.currentIndex = preset
+            widthField.activated(preset)
+            compare(options.displayWidth, 1280)
             var names = ["hdmiOutputMode", "hdmiConnector", "displayWidthField",
                          "displayHeightField", "displayRefreshHzField"]
             tryVerify(function() {
@@ -60,6 +68,7 @@ Item {
             verify(!findChild(card, "hdmiConnector").visible)
             options.close()
             options.displayForceMode = false
+            options.displayWidth = originalWidth
             options.bootType = ""
             options.picoDefaultsMode = true
             testRoot.width = previousWidth

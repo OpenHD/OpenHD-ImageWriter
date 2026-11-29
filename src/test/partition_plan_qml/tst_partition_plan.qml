@@ -53,7 +53,7 @@ Item {
             plan.openPopup()
             tryCompare(plan, "opened", true)
             plan.plan = ({
-                ok: true, diskBytes: 4096 * mib, systemConfigEditable: true,
+                ok: true, diskBytes: 4096 * mib, systemEditable: true, configEditable: true,
                 maximumPartitionGrowthBytes: 2048 * mib,
                 recordingsMaxBytes: 2816 * mib, recordingsEditable: true,
                 partitions: [
@@ -64,7 +64,7 @@ Item {
             })
             var system = findChild(plan, "systemPartitionSize")
             var config = findChild(plan, "configPartitionSize")
-            tryCompare(system, "value", 1024)
+            tryCompare(system, "value", 0)
             tryCompare(config, "value", 256)
             verify(system.visible)
             verify(config.visible)
@@ -120,6 +120,30 @@ Item {
             verify(plan.selectedRecordingsMiB > 64 && plan.selectedRecordingsMiB < 896)
             compare(plan.selectedRecordingsBytes, plan.selectedRecordingsMiB * 1024 * 1024)
         }
+        function test_standard_system_can_grow_without_recordings_or_config() {
+            var mib = 1024 * 1024
+            var original = 160 * mib + 512
+            plan.plan = ({ok: true, diskBytes: 512 * mib, systemEditable: true,
+                maximumPartitionGrowthBytes: 256 * mib, systemStepBytes: 128 * mib,
+                systemPartitionNumber: 2, systemPartitionBytes: original,
+                partitions: [
+                    {number: 1, name: "boot", sizeBytes: 64 * mib},
+                    {number: 2, name: "Linux filesystem", sizeBytes: original, system: true}
+                ]})
+            plan.openPopup()
+            tryCompare(plan, "opened", true)
+            var slider = findChild(plan, "systemPartitionSize")
+            verify(slider.visible)
+            verify(!findChild(plan, "configPartitionSize").visible)
+            compare(plan.partitionSize(plan.partitions[1]), original)
+            slider.forceActiveFocus()
+            keyClick(Qt.Key_Right)
+            compare(plan.selectedSystemBytes, 256 * mib)
+            compare(plan.partitionSize(plan.partitions[1]), 256 * mib)
+            keyClick(Qt.Key_Left)
+            compare(plan.selectedSystemBytes, 0)
+            compare(plan.partitionSize(plan.partitions[1]), original)
+        }
         function test_review_shows_graph_without_table_and_keeps_controls_visible() {
             var partitions = []
             for (var i = 1; i <= 16; ++i) {
@@ -142,6 +166,12 @@ Item {
             compare(plan.width, testRoot.width)
             compare(plan.height, testRoot.height)
             verify(findChild(plan, "partitionBar").visible)
+            var usedColors = {}
+            findChild(plan, "partitionBar").segments.forEach(function(segment) {
+                var color = String(segment.color)
+                verify(!usedColors[color], color)
+                usedColors[color] = true
+            })
             verify(findChild(plan, "partitionLegend").visible)
             compare(findChild(plan, "partitionTable"), null)
             var scroll = findChild(plan, "partitionReviewScroll")

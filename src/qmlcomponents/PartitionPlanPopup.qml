@@ -12,39 +12,49 @@ Dialog {
     readonly property bool narrow: width < 720
     readonly property bool canErase: !plan.loading && plan.ok === true
     readonly property var partitions: plan.partitions || []
-    readonly property int originalSystemMiB: imageSizeMiB("rootfs")
+    readonly property double originalSystemBytes: Number(plan.systemPartitionBytes || imageSizeMiB("rootfs") * 1048576)
     readonly property int originalConfigMiB: imageSizeMiB("ohd_config")
-    property int systemMiB: originalSystemMiB
+    property int systemGrowthSteps: 0
     property int configMiB: originalConfigMiB
-    readonly property bool canResizeImage: canErase && plan.systemConfigEditable === true
-    readonly property double imageSizeDeltaMiB: canResizeImage ? systemMiB + configMiB - originalSystemMiB - originalConfigMiB : 0
+    readonly property bool canResizeSystem: canErase && plan.systemEditable === true
+    readonly property bool canResizeConfig: canErase && plan.configEditable === true
+    readonly property double systemBytes: canResizeSystem && systemGrowthSteps > 0
+        ? (firstSystemGrowthMiB + (systemGrowthSteps - 1) * systemStepMiB) * 1048576 : originalSystemBytes
+    readonly property double systemGrowthBytes: systemBytes - originalSystemBytes
+    readonly property double imageSizeDeltaBytes: systemGrowthBytes +
+        (canResizeConfig ? (configMiB - originalConfigMiB) * 1048576 : 0)
     readonly property double originalRecordingsMiB: Math.floor(Number(plan.recordingsMaxBytes || 0) / (1024 * 1024))
-    readonly property double maximumRecordingsMiB: originalRecordingsMiB - imageSizeDeltaMiB
-    readonly property int systemStepMiB: 128
-    readonly property double maximumGrowthMiB: Math.min(
-        Math.floor(Number(plan.maximumPartitionGrowthBytes || 0) / 1048576),
-        originalRecordingsMiB - 64)
-    readonly property int maximumSystemMiB: originalSystemMiB + Math.max(0,
-        Math.floor((maximumGrowthMiB - configMiB + originalConfigMiB) / systemStepMiB) * systemStepMiB)
+    readonly property double maximumRecordingsMiB: Math.floor((Number(plan.recordingsMaxBytes || 0) -
+        imageSizeDeltaBytes) / 1048576)
+    readonly property int systemStepMiB: Number(plan.systemStepBytes || 134217728) / 1048576
+    readonly property int firstSystemGrowthMiB: (Math.floor(originalSystemBytes / 1048576 / systemStepMiB) + 1) * systemStepMiB
+    readonly property double maximumGrowthBytes: plan.recordingsEditable === true
+        ? Math.min(Number(plan.maximumPartitionGrowthBytes || 0), Number(plan.recordingsMaxBytes) - 64 * 1048576)
+        : Number(plan.maximumPartitionGrowthBytes || 0)
+    readonly property int maximumSystemSteps: Math.max(0, 1 + Math.floor(((
+        originalSystemBytes + maximumGrowthBytes) / 1048576 + originalConfigMiB - configMiB -
+        firstSystemGrowthMiB) / systemStepMiB))
     readonly property int maximumConfigMiB: Math.max(64,
-        originalConfigMiB + maximumGrowthMiB - systemMiB + originalSystemMiB)
-    readonly property bool systemSizeAligned: !canResizeImage || (systemMiB - originalSystemMiB) % systemStepMiB === 0
-    readonly property bool sizesFit: !canResizeImage || (systemSizeAligned &&
-        imageSizeDeltaMiB * 1048576 <= Number(plan.maximumPartitionGrowthBytes || 0) && maximumRecordingsMiB >= 64)
-    readonly property double selectedSystemBytes: canResizeImage && systemMiB !== originalSystemMiB ? systemMiB * 1048576 : 0
-    readonly property double selectedConfigBytes: canResizeImage && configMiB !== originalConfigMiB ? configMiB * 1048576 : 0
+        originalConfigMiB + Math.floor((maximumGrowthBytes - systemGrowthBytes) / 1048576))
+    readonly property bool sizesFit: imageSizeDeltaBytes <= maximumGrowthBytes
+    readonly property double selectedSystemBytes: systemGrowthBytes > 0 ? systemBytes : 0
+    readonly property double selectedConfigBytes: canResizeConfig && configMiB !== originalConfigMiB ? configMiB * 1048576 : 0
     property double selectedRecordingsMiB: maximumRecordingsMiB
     readonly property bool canAdjust: canErase && plan.recordingsEditable === true && maximumRecordingsMiB >= 64
     readonly property double selectedRecordingsBytes: automaticPartitioning
         ? 0 : Math.floor(selectedRecordingsMiB) * 1024 * 1024
     readonly property double diskBytes: Number(plan.diskBytes || 0)
     readonly property bool hasLayout: partitions.length > 0 && diskBytes > 0
-    readonly property var recordingsPartition: {
+    readonly property int recordingsPartitionIndex: {
         for (var i = 0; i < partitions.length; ++i)
-            if (partitions[i].recordings || String(partitions[i].name).toLowerCase() === "recordings")
-                return partitions[i]
-        return null
+            if (partitions[i].recordings)
+                return i
+        for (var j = 0; j < partitions.length; ++j)
+            if (String(partitions[j].name).toLowerCase() === "recordings")
+                return j
+        return -1
     }
+    readonly property var recordingsPartition: recordingsPartitionIndex >= 0 ? partitions[recordingsPartitionIndex] : null
     readonly property color panelBorder: "#29485a"
     readonly property double freeBytes: {
         var used = 0
@@ -66,28 +76,28 @@ Dialog {
     }
 
     function resetImageSizes() {
-        systemMiB = imageSizeMiB("rootfs")
+        systemGrowthSteps = 0
         configMiB = imageSizeMiB("ohd_config")
     }
 
     function partitionSize(partition) {
         if (partition.recordings)
-            return automaticPartitioning ? Math.max(0, Number(partition.sizeBytes) - imageSizeDeltaMiB * 1048576) : selectedRecordingsBytes
-        if (canResizeImage && partition.name === "rootfs")
-            return systemMiB * 1048576
-        if (canResizeImage && partition.name === "ohd_config")
+            return automaticPartitioning ? Math.max(0, Number(partition.sizeBytes) - imageSizeDeltaBytes) : selectedRecordingsBytes
+        if (canResizeSystem && (partition.system || (!plan.systemPartitionNumber && partition.name === "rootfs")))
+            return systemBytes
+        if (canResizeConfig && partition.name === "ohd_config")
             return configMiB * 1048576
         return Number(partition.sizeBytes)
     }
 
-    function partitionColor(partition) {
-        if (partition.recordings)
+    function partitionColor(index) {
+        if (index === recordingsPartitionIndex)
             return "#e98d36"
-        if (partition.filesystem === "FAT")
-            return "#2979bd"
-        if (partition.filesystem === "FAT32")
-            return "#28a38b"
-        return "#8a55a5"
+        var colors = ["#51a9e5", "#a66dce", "#51bb9c", "#df6c91", "#dec458", "#7286dc",
+                      "#6dcbd7", "#ea8173", "#9bbd62", "#c68eb1", "#728cba", "#ba8c55",
+                      "#8fc773", "#bd9fe6", "#71a6a0", "#d5a16d"]
+        return index < colors.length ? colors[index]
+                                     : Qt.hsva((index * 0.61803398875) % 1, 0.52, 0.82, 1)
     }
 
     function sizeText(bytes) {
@@ -251,8 +261,8 @@ Dialog {
                                     objectName: "partitionBar"
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 38
-                                    property var segments: dialog.partitions.map(function(partition) {
-                                        return {size: dialog.partitionSize(partition), color: dialog.partitionColor(partition)}
+                                    property var segments: dialog.partitions.map(function(partition, index) {
+                                        return {size: dialog.partitionSize(partition), color: dialog.partitionColor(index)}
                                     }).concat([{size: dialog.freeBytes, color: "#9db8c6"}])
                                     onSegmentsChanged: requestPaint()
                                     onWidthChanged: requestPaint()
@@ -264,11 +274,18 @@ Dialog {
                                         ctx.beginPath()
                                         ctx.roundedRect(0.5, 0.5, width - 1, height - 1, 6, 6)
                                         ctx.clip()
+                                        var visibleCount = segments.filter(function(segment, index) {
+                                            return segment.size > 0 && index < segments.length - 1
+                                        }).length
+                                        var minimumWidth = Math.min(2.5, width / Math.max(1, visibleCount))
+                                        var scaledWidth = width - minimumWidth * visibleCount
                                         var x = 0
                                         for (var i = 0; i < segments.length; ++i) {
-                                            var blockWidth = segments[i].size / Math.max(1, dialog.diskBytes) * width
+                                            var blockWidth = segments[i].size / Math.max(1, dialog.diskBytes) * scaledWidth
+                                            if (segments[i].size > 0 && i < segments.length - 1)
+                                                blockWidth += minimumWidth
                                             ctx.fillStyle = segments[i].color
-                                            ctx.fillRect(x, 0, Math.max(0, blockWidth - 0.9), height)
+                                            ctx.fillRect(x, 0, blockWidth - Math.min(0.9, blockWidth * 0.18), height)
                                             x += blockWidth
                                         }
                                         ctx.restore()
@@ -301,7 +318,7 @@ Dialog {
                                             Layout.preferredWidth: 10
                                             Layout.preferredHeight: 10
                                             radius: 5
-                                            color: modelData.free ? "#9db8c6" : dialog.partitionColor(modelData)
+                                            color: modelData.free ? "#9db8c6" : dialog.partitionColor(index)
                                         }
                                         Label {
                                             Layout.fillWidth: true
@@ -332,22 +349,23 @@ Dialog {
 
                     PartitionSizeCard {
                         width: parent.width
-                        visible: dialog.originalSystemMiB > 0
+                        visible: dialog.originalSystemBytes > 0
                         title: qsTr("System")
-                        sizeText: dialog.sizeText(dialog.systemMiB * 1048576)
+                        sizeText: dialog.sizeText(dialog.systemBytes)
                         iconSource: "../icons/ui/chip.svg"
-                        editable: dialog.canResizeImage
+                        editable: dialog.canResizeSystem
 
                         controls: Slider {
                             objectName: "systemPartitionSize"
                             Layout.fillWidth: true
-                            from: dialog.originalSystemMiB
-                            to: dialog.maximumSystemMiB
-                            stepSize: dialog.systemStepMiB
+                            from: 0
+                            to: dialog.maximumSystemSteps
+                            stepSize: 1
+                            enabled: to > 0
                             snapMode: Slider.SnapAlways
-                            value: Math.min(to, dialog.systemMiB)
+                            value: Math.min(to, dialog.systemGrowthSteps)
                             Accessible.name: qsTr("System partition size")
-                            onMoved: dialog.systemMiB = Math.round(value)
+                            onMoved: dialog.systemGrowthSteps = Math.round(value)
                         }
                     }
 
@@ -357,7 +375,7 @@ Dialog {
                         title: qsTr("Configuration")
                         sizeText: dialog.sizeText(dialog.configMiB * 1048576)
                         iconSource: "../icons/ui/settings.svg"
-                        editable: dialog.canResizeImage
+                        editable: dialog.canResizeConfig
 
                         controls: Slider {
                             objectName: "configPartitionSize"
@@ -398,9 +416,8 @@ Dialog {
                     }
                     Label {
                         width: parent.width
-                        visible: dialog.canResizeImage && !dialog.sizesFit
-                        text: dialog.systemSizeAligned ? qsTr("The selected sizes do not fit on this device.")
-                                                       : qsTr("Increase the system size in %1 MiB steps.").arg(dialog.systemStepMiB)
+                        visible: !dialog.sizesFit
+                        text: qsTr("The selected sizes do not fit on this device.")
                         wrapMode: Text.Wrap
                         color: "#ffb284"
                     }

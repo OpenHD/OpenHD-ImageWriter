@@ -13,6 +13,7 @@
 #include <QProcess>
 #include <QSysInfo>
 #include <QTemporaryFile>
+#include <QVector>
 #include <QtEndian>
 
 #include <array>
@@ -44,6 +45,122 @@ struct Layout {
     QByteArray originalCommandLine;
     QByteArray fixedCommandLine;
 };
+
+struct StandardSystem {
+    PicoDiskResize::SystemResizeInfo info;
+    quint64 offset = 0;
+    int entryOffset = 0;
+    int entriesOffset = 0;
+    int entriesBytes = 0;
+};
+
+StandardSystem readStandardSystem(const QByteArray &first, quint64 imageBytes, FileOperations &source)
+{
+    if (first.size() < 1024 || imageBytes < quint64(first.size()) || imageBytes % Sector ||
+        first.mid(510, 2) != QByteArray::fromHex("55aa"))
+        return {};
+    const bool gpt = first.mid(512, 8) == "EFI PART";
+    const quint64 sectors = imageBytes / Sector;
+    const auto read32 = [](const char *p) { return qFromLittleEndian<quint32>(p); };
+    const auto read64 = [](const char *p) { return qFromLittleEndian<quint64>(p); };
+    int entriesOffset = 446;
+    int entryBytes = 16;
+    int count = 4;
+    quint64 firstUsable = 1;
+    quint64 lastUsable = qMin(sectors - 1, 0xffffffffULL);
+    if (gpt) {
+        const char *header = first.constData() + Sector;
+        const auto headerSize = read32(header + 12);
+        const auto tableLba = read64(header + 72);
+        const auto entries = read32(header + 80);
+        if (headerSize < 92 || headerSize > Sector || read64(header + 24) != 1 ||
+            read64(header + 32) != sectors - 1 || tableLba < 2 || tableLba > quint64(first.size()) / Sector ||
+            !entries || entries > 1024 || read32(header + 84) != GptEntryBytes ||
+            tableLba * Sector + quint64(entries) * GptEntryBytes > quint64(first.size()))
+            return {};
+        QByteArray checked(header, int(headerSize));
+        std::memset(checked.data() + 16, 0, 4);
+        entriesOffset = int(tableLba * Sector);
+        entryBytes = GptEntryBytes;
+        count = int(entries);
+        firstUsable = read64(header + 40);
+        lastUsable = read64(header + 48);
+        const quint64 tableSectors = (quint64(count * entryBytes) + Sector - 1) / Sector;
+        if (sectors <= tableSectors + 2 || firstUsable < tableLba + tableSectors ||
+            lastUsable < firstUsable || lastUsable >= sectors - tableSectors - 1 ||
+            openhd_provisioning::crc32(checked.constData(), headerSize) != read32(header + 16) ||
+            openhd_provisioning::crc32(first.constData() + entriesOffset, count * entryBytes) != read32(header + 88))
+            return {};
+    }
+    for (int i = 0; i < 4; ++i) {
+        const auto type = quint8(first[446 + i * 16 + 4]);
+        if (gpt ? (i == 0 ? type != 0xee : type != 0)
+                : (type == 0xee || type == 0x05 || type == 0x0f || type == 0x85))
+            return {};
+    }
+
+    const auto linuxType = QByteArray::fromHex("af3dc60f838472478e793d69d8477de4");
+    const QByteArray unusedGuid(16, '\0');
+    QVector<QPair<quint64, quint64>> ranges;
+    StandardSystem system;
+    int linuxPartitions = 0;
+    quint64 lastEnd = 0;
+    for (int i = 0; i < count; ++i) {
+        const int offset = entriesOffset + i * entryBytes;
+        const char *entry = first.constData() + offset;
+        const QByteArray type(entry, gpt ? 16 : 0);
+        if (gpt ? type == unusedGuid : entry[4] == 0)
+            continue;
+        const quint64 start = gpt ? read64(entry + 32) : read32(entry + 8);
+        const quint64 length = gpt ? 0 : read32(entry + 12);
+        const quint64 end = gpt ? read64(entry + 40) : start + length - 1;
+        if ((!gpt && !length) || start < firstUsable || end < start || end > lastUsable)
+            return {};
+        for (const auto &range : ranges)
+            if (start <= range.second && end >= range.first)
+                return {};
+        ranges.append({start, end});
+        lastEnd = qMax(lastEnd, end);
+        if (gpt ? type == linuxType : quint8(entry[4]) == 0x83) {
+            ++linuxPartitions;
+            if (!system.info.partitionNumber || start * Sector > system.offset)
+                system = {{i + 1, (end - start + 1) * Sector, 0, false,
+                           gpt ? std::numeric_limits<quint64>::max() : (0xffffffffULL - end) * Sector},
+                          start * Sector, offset,
+                          gpt ? entriesOffset : 0, gpt ? count * entryBytes : 0};
+        }
+    }
+    if (!system.info.partitionNumber || system.offset < FirstBlockBytes ||
+        system.offset + system.info.bytes != (lastEnd + 1) * Sector ||
+        system.info.bytes < 2048)
+        return {};
+    QByteArray sb(1024, Qt::Uninitialized);
+    std::size_t read = 0;
+    const quint64 fsOffset = system.offset + 1024;
+    if (fsOffset + quint64(sb.size()) <= quint64(first.size()))
+        sb = first.mid(int(fsOffset), sb.size());
+    else if (source.seek(fsOffset) != FileError::Success ||
+             source.readSequential(reinterpret_cast<quint8 *>(sb.data()), sb.size(), read) != FileError::Success ||
+             read != std::size_t(sb.size()))
+        return {};
+    const auto fsName = sb.mid(120, 16).split('\0').first().trimmed().toLower();
+    if (linuxPartitions > 1 && fsName != "rootfs" && fsName != "system")
+        return {};
+    const auto shift = read32(sb.constData() + 24);
+    const auto blockGroup = read32(sb.constData() + 32);
+    const auto incompat = read32(sb.constData() + 96);
+    const auto blocks = quint64(read32(sb.constData() + 4)) |
+        ((incompat & 0x80) ? quint64(read32(sb.constData() + 336)) << 32 : 0);
+    if (qFromLittleEndian<quint16>(sb.constData() + 56) != 0xef53 ||
+        shift > 2 || !blockGroup || (incompat & 0x4) || !blocks ||
+        blocks > system.info.bytes / (1024ULL << shift))
+        return {};
+    const quint64 groupBytes = quint64(blockGroup) * (1024ULL << shift);
+    if (groupBytes % MiB || groupBytes > SystemGrowthStep)
+        return {};
+    system.info.stepBytes = groupBytes;
+    return system;
+}
 
 QByteArray hexSize(quint64 bytes)
 {
@@ -174,6 +291,109 @@ bool resizeFilesystem(const QString &kind, const QString &path, quint64 bytes,
     }
     return true;
 }
+
+bool copyImageBytes(QIODevice &destination, FileOperations &source, quint64 bytes,
+                    QByteArray &buffer, const std::atomic_bool &cancelled, QCryptographicHash *hash = nullptr)
+{
+    while (bytes && !cancelled.load()) {
+        const auto step = std::min<quint64>(bytes, buffer.size());
+        std::size_t count = 0;
+        if (source.readSequential(reinterpret_cast<quint8 *>(buffer.data()), step, count) != FileError::Success ||
+            count != step || destination.write(buffer.constData(), step) != qint64(step))
+            return false;
+        if (hash)
+            hash->addData(buffer.constData(), int(step));
+        bytes -= step;
+    }
+    return bytes == 0 && !cancelled.load();
+}
+
+bool stageStandard(QByteArray &first, PartitionImageReader &reader, quint64 imageBytes, quint64 targetBytes,
+                   quint64 systemBytes, quint64 configBytes, quint64 recordingsBytes, const QByteArray &expectedHash,
+                   const QString &outputPath, const std::atomic_bool &cancelled, QString &error)
+{
+    const auto fail = [&error](const QString &message) { error = message; return false; };
+    const StandardSystem system = readStandardSystem(first, imageBytes, reader);
+    const auto oldSize = system.info.bytes;
+    if (configBytes || !system.info.stepBytes || systemBytes <= oldSize || systemBytes % system.info.stepBytes)
+        return fail(QStringLiteral("The image does not have a supported final ext4 system partition or the size is invalid."));
+    const quint64 growth = systemBytes - oldSize;
+    if (imageBytes > targetBytes || growth > targetBytes - imageBytes ||
+        recordingsBytes > targetBytes - imageBytes - growth ||
+        growth > system.info.maximumGrowthBytes)
+        return fail(QStringLiteral("The resized system partition does not fit on the selected device."));
+
+    QFile output(outputPath);
+    QTemporaryFile scratch(outputPath + QStringLiteral(".XXXXXX"));
+    if (!output.open(QIODevice::WriteOnly | QIODevice::NewOnly) || !scratch.open())
+        return fail(output.isOpen() ? scratch.errorString() : output.errorString());
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    auto *sourceHash = expectedHash.isEmpty() ? nullptr : &hash;
+    QByteArray buffer(int(MiB), Qt::Uninitialized);
+    const auto transfer = [&](QIODevice &destination, quint64 bytes) {
+        return copyImageBytes(destination, reader, bytes, buffer, cancelled, sourceHash);
+    };
+    if (sourceHash)
+        sourceHash->addData(first);
+    if (reader.seek(first.size()) != FileError::Success || system.offset < quint64(first.size()) ||
+        output.write(first) != first.size() || !transfer(output, system.offset - first.size()) ||
+        !transfer(scratch, oldSize))
+        return fail(QStringLiteral("Could not copy the system partition to temporary storage."));
+    const QString scratchPath = scratch.fileName();
+    scratch.close();
+    if (!resizeFilesystem(QStringLiteral("ext4"), scratchPath, systemBytes, cancelled, error))
+        return false;
+    QFile resized(scratchPath);
+    if (!resized.open(QIODevice::ReadOnly) || !resized.seek(1024))
+        return fail(QStringLiteral("Could not verify the resized system filesystem."));
+    const QByteArray sb = resized.read(1024);
+    if (sb.size() != 1024)
+        return fail(QStringLiteral("Could not read the resized ext4 superblock."));
+    const auto shift = qFromLittleEndian<quint32>(sb.constData() + 24);
+    const auto incompat = qFromLittleEndian<quint32>(sb.constData() + 96);
+    const auto blocks = quint64(qFromLittleEndian<quint32>(sb.constData() + 4)) |
+        ((incompat & 0x80) ? quint64(qFromLittleEndian<quint32>(sb.constData() + 336)) << 32 : 0);
+    if (qFromLittleEndian<quint16>(sb.constData() + 56) != 0xef53 || shift > 2 ||
+        blocks != systemBytes / (1024ULL << shift) || !resized.seek(0))
+        return fail(QStringLiteral("The resized ext4 filesystem has an unexpected size."));
+    while (!resized.atEnd() && !cancelled.load()) {
+        const qint64 count = resized.read(buffer.data(), buffer.size());
+        if (count <= 0 || output.write(buffer.constData(), count) != count)
+            return fail(QStringLiteral("Could not save the resized system filesystem."));
+    }
+    if (!transfer(output, imageBytes - system.offset - oldSize) || !output.flush())
+        return fail(QStringLiteral("Could not save the resized disk image."));
+    if (sourceHash && sourceHash->result().toHex() != expectedHash)
+        return fail(QStringLiteral("Source image checksum does not match."));
+    const auto newSize = imageBytes + growth;
+    if (output.size() != qint64(newSize))
+        return fail(QStringLiteral("The resized disk image has an unexpected size."));
+    output.close();
+
+    auto file = FileOperations::create();
+    if (cancelled.load() || file->openDevice(outputPath, true) != FileError::Success)
+        return fail(QStringLiteral("Could not open the resized partition table."));
+    char *entry = first.data() + system.entryOffset;
+    if (system.entriesBytes) {
+        qToLittleEndian<quint64>((system.offset + systemBytes) / Sector - 1, entry + 40);
+        qToLittleEndian<quint32>(openhd_provisioning::crc32(first.constData() + system.entriesOffset,
+                                                          system.entriesBytes), first.data() + Sector + 88);
+        if (!DiskFormatter::relocateGptBackup(first.data(), first.size(), *file, newSize))
+            return fail(QStringLiteral("Could not relocate the backup GPT."));
+    } else {
+        qToLittleEndian<quint32>(quint32(systemBytes / Sector), entry + 12);
+        // Preserve the partition's start CHS and signal LBA addressing for its new end.
+        entry[5] = char(0xfe);
+        entry[6] = char(0xff);
+        entry[7] = char(0xff);
+    }
+    std::size_t count = 0;
+    if (file->seek(0) != FileError::Success ||
+        file->writeSequential(reinterpret_cast<const quint8 *>(first.constData()), first.size(), count) != FileError::Success ||
+        count != std::size_t(first.size()) || file->flush() != FileError::Success)
+        return fail(QStringLiteral("Could not save the resized partition table."));
+    return true;
+}
 }
 
 bool PicoDiskResize::available()
@@ -182,17 +402,25 @@ bool PicoDiskResize::available()
     if (QOperatingSystemVersion::current().majorVersion() < 13)
         return false;
 #elif defined(Q_OS_WIN)
-    if (QOperatingSystemVersion::current().majorVersion() < 10 ||
-        QSysInfo::currentCpuArchitecture() != QStringLiteral("x86_64"))
+    const auto version = QOperatingSystemVersion::current();
+    const auto arch = QSysInfo::currentCpuArchitecture();
+    if (version.majorVersion() < 10 ||
+        (arch != QStringLiteral("x86_64") && !(arch == QStringLiteral("arm64") && version.microVersion() >= 22000)))
+        return false;
+#else
+    if (QSysInfo::WordSize < 64)
         return false;
 #endif
     return QFileInfo(helperPath()).isExecutable();
 }
 
-bool PicoDiskResize::supports(const QByteArray &firstBlock, quint64 imageBytes)
+PicoDiskResize::SystemResizeInfo PicoDiskResize::systemResizeInfo(
+    const QByteArray &firstBlock, quint64 imageBytes, FileOperations &source)
 {
     Layout layout;
-    return readLayout(firstBlock, imageBytes, layout);
+    if (readLayout(firstBlock, imageBytes, layout))
+        return {4, layout.partitions[3].bytes, SystemGrowthStep, true};
+    return readStandardSystem(firstBlock, imageBytes, source).info;
 }
 
 bool PicoDiskResize::stage(const QUrl &source, bool compressed, quint64 hint, const QByteArray &expectedHash,
@@ -207,12 +435,15 @@ bool PicoDiskResize::stage(const QUrl &source, bool compressed, quint64 hint, co
         return fail(QStringLiteral("Cannot open the source disk image."));
     quint64 imageBytes = 0;
     reader.size(imageBytes);
-    QByteArray first(int(FirstBlockBytes), Qt::Uninitialized);
+    QByteArray first(int(qMin(imageBytes, FirstBlockBytes)), Qt::Uninitialized);
     std::size_t count = 0;
     Layout layout;
     if (reader.readSequential(reinterpret_cast<quint8 *>(first.data()), first.size(), count) != FileError::Success ||
-        count != FirstBlockBytes || !readLayout(first, imageBytes, layout))
-        return fail(QStringLiteral("The source does not have a supported Pico partition layout."));
+        count != std::size_t(first.size()))
+        return fail(QStringLiteral("Could not read the source partition table."));
+    if (!readLayout(first, imageBytes, layout))
+        return stageStandard(first, reader, imageBytes, targetBytes, systemBytes, configBytes,
+                             recordingsBytes, expectedHash, outputPath, cancelled, error);
 
     const auto &system = layout.partitions[3];
     const auto &config = layout.partitions[4];
@@ -239,16 +470,8 @@ bool PicoDiskResize::stage(const QUrl &source, bool compressed, quint64 hint, co
         hash.addData(first);
     QByteArray buffer(int(MiB), Qt::Uninitialized);
     const auto transfer = [&] (QIODevice &destination, quint64 bytes) {
-        while (bytes && !cancelled.load()) {
-            const auto step = std::min<quint64>(bytes, buffer.size());
-            if (reader.readSequential(reinterpret_cast<quint8 *>(buffer.data()), step, count) != FileError::Success ||
-                count != step || destination.write(buffer.constData(), step) != qint64(step))
-                return false;
-            if (verifySource)
-                hash.addData(buffer.constData(), int(step));
-            bytes -= step;
-        }
-        return bytes == 0 && !cancelled.load();
+        return copyImageBytes(destination, reader, bytes, buffer, cancelled,
+                              verifySource ? &hash : nullptr);
     };
     const auto copyResized = [&] (const Partition &partition, quint64 bytes, const QString &kind) {
         if (partition.bytes == bytes && kind != QStringLiteral("fat32"))

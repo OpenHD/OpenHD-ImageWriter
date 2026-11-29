@@ -33,7 +33,7 @@ void LocalFileExtractThread::run()
 {
     std::unique_ptr<QTemporaryDir> resized;
     if (_systemSizeBytes || _configSizeBytes) {
-        emit preparationStatusUpdate(tr("Resizing the system and configuration partitions…"));
+        emit preparationStatusUpdate(tr("Preparing resized partitions…"));
         resized = std::make_unique<QTemporaryDir>();
         QString error;
         if (!resized->isValid() ||
@@ -78,7 +78,7 @@ void LocalFileExtractThread::run()
         _closeFiles();
 }
 
-void LocalFileExtractThread::setPicoPartitionSizes(quint64 systemBytes, quint64 configBytes, quint64 targetBytes,
+void LocalFileExtractThread::setPartitionSizes(quint64 systemBytes, quint64 configBytes, quint64 targetBytes,
                                                   quint64 sourceSizeHint, bool compressed)
 {
     _systemSizeBytes = systemBytes;

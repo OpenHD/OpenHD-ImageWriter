@@ -266,9 +266,12 @@ Rectangle {
 
                                 Repeater {
                                     model: [
-                                        {label: qsTr("Width"), key: "displayWidth", min: 320, max: 7680},
-                                        {label: qsTr("Height"), key: "displayHeight", min: 240, max: 4320},
-                                        {label: qsTr("Refresh (Hz)"), key: "displayRefreshHz", min: 20, max: 240}
+                                        {label: qsTr("Width"), key: "displayWidth",
+                                         values: [320, 480, 640, 720, 800, 854, 960, 1024, 1152, 1280, 1360, 1366, 1440, 1600, 1920, 2048, 2560, 3440, 3840, 4096, 7680]},
+                                        {label: qsTr("Height"), key: "displayHeight",
+                                         values: [240, 272, 320, 400, 480, 500, 540, 576, 600, 720, 768, 800, 900, 1024, 1080, 1200, 1440, 1600, 2160, 4320]},
+                                        {label: qsTr("Refresh (Hz)"), key: "displayRefreshHz",
+                                         values: [24, 25, 30, 48, 50, 60, 72, 75, 85, 90, 100, 120, 144, 165, 180, 200, 240]}
                                     ]
                                     ColumnLayout {
                                         Layout.fillWidth: true
@@ -281,21 +284,20 @@ Rectangle {
                                             text: modelData.label
                                             wrapMode: Text.WordWrap
                                         }
-                                        TextField {
+                                        ModernComboBox {
                                             objectName: modelData.key + "Field"
                                             Layout.fillWidth: true
                                             Layout.minimumWidth: 0
-                                            text: String(page[modelData.key])
-                                            validator: RegExpValidator { regExp: /[0-9]{0,4}/ }
-                                            inputMethodHints: Qt.ImhDigitsOnly
-                                            Accessible.name: modelData.label
-                                            onEditingFinished: {
-                                                var value = Number(text)
-                                                if (value >= modelData.min && value <= modelData.max)
-                                                    page[modelData.key] = value
-                                                else
-                                                    text = String(page[modelData.key])
+                                            model: {
+                                                var values = modelData.values.slice()
+                                                var saved = page[modelData.key]
+                                                if (values.indexOf(saved) < 0)
+                                                    values.push(saved)
+                                                return values.sort(function(a, b) { return a - b })
                                             }
+                                            currentIndex: model.indexOf(page[modelData.key])
+                                            Accessible.name: modelData.label
+                                            onActivated: page[modelData.key] = model[currentIndex]
                                         }
                                     }
                                 }

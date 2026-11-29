@@ -625,12 +625,32 @@ QVariantMap ImageWriter::createPartitionPlan(const QUrl &source, const QUrl &inp
             result["detail"] = line;
         }
     }
+    quint64 maximumGrowth = capacity - imageSize;
+    if (input.isLocalFile() && PicoDiskResize::available()) {
+        const auto resize = PicoDiskResize::systemResizeInfo(first, imageSize, reader);
+        if (resize.partitionNumber) {
+            maximumGrowth = qMin(maximumGrowth, resize.maximumGrowthBytes);
+            result["systemPartitionNumber"] = resize.partitionNumber;
+            result["systemPartitionBytes"] = QVariant::fromValue<qulonglong>(resize.bytes);
+            result["systemStepBytes"] = QVariant::fromValue<qulonglong>(resize.stepBytes);
+            result["systemEditable"] = !resize.configEditable || recordingMaxBytes >= 64ULL * 1024 * 1024;
+            result["configEditable"] = resize.configEditable && recordingMaxBytes >= 64ULL * 1024 * 1024;
+            for (auto &partition : partitions) {
+                auto row = partition.toMap();
+                if (row.value("number").toInt() == resize.partitionNumber) {
+                    row["system"] = true;
+                    if (row.value("name").toString() == tr("Image partition"))
+                        row["name"] = QStringLiteral("rootfs");
+                    partition = row;
+                    break;
+                }
+            }
+        }
+    }
     result["partitions"] = partitions;
     result["recordingsMaxBytes"] = QVariant::fromValue<qulonglong>(recordingMaxBytes);
     result["recordingsEditable"] = recordingMaxBytes >= 64ULL * 1024 * 1024;
-    result["systemConfigEditable"] = input.isLocalFile() && recordingMaxBytes &&
-        PicoDiskResize::available() && PicoDiskResize::supports(first, imageSize);
-    result["maximumPartitionGrowthBytes"] = QVariant::fromValue<qulonglong>(capacity - imageSize);
+    result["maximumPartitionGrowthBytes"] = QVariant::fromValue<qulonglong>(maximumGrowth);
     return result;
 }
 
@@ -782,7 +802,7 @@ void ImageWriter::startWrite()
     {
         auto *local = new LocalFileExtractThread(urlstr, _dst.toLatin1(), _expectedHash, this);
         if (resize)
-            local->setPicoPartitionSizes(_systemSizeBytes, _configSizeBytes, _devLen, _extrLen, compressed);
+            local->setPartitionSizes(_systemSizeBytes, _configSizeBytes, _devLen, _extrLen, compressed);
         _thread = local;
     }
     else if (compressed)
