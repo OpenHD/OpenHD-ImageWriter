@@ -1,4 +1,5 @@
 #include "downloadstatstelemetry.h"
+#include "imager_build_version.h"
 #include "config.h"
 #include <QSettings>
 #include <QDebug>

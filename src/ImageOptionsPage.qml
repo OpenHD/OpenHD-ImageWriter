@@ -56,6 +56,10 @@ Rectangle {
     property int displayWidth: 1920
     property int displayHeight: 1080
     property int displayRefreshHz: 60
+    property int displayConnector: 0
+    property bool displayForceHotplug: false
+    readonly property bool piHdmiBootSettings: !existingDeviceMode && sbc === "rpi"
+    readonly property bool piSecondHdmiPort: ["rpi4", "cm4", "rpi5", "rpi400", "rpi500", "cm5"].indexOf(platform) >= 0
     property string mode
     property string hotSpot
     property bool beep: false
@@ -229,8 +233,8 @@ Rectangle {
                 }
                 SettingsSection {
                     id: displaySettingsCard
+                    objectName: "displaySettingsCard"
                     title: qsTr("Display settings")
-                    description: qsTr("Configure display output when available.")
                     iconSource: "icons/ui/display-settings.svg"
                     width: settingsGrid.cardWidth
                     x: settingsGrid.twoColumns ? settingsGrid.cardWidth + settingsGrid.spacing : 0
@@ -240,28 +244,81 @@ Rectangle {
                     ColumnLayout {
                         width: displaySettingsCard.availableWidth
                         spacing: 8
-                        ImCheckBox {
-                            text: qsTr("Force HDMI resolution and refresh rate")
-                            checked: displayForceMode
-                            onClicked: displayForceMode = checked
-                        }
-                        Label {
-                            text: qsTr("Use this when a monitor is not detected reliably. Automatic EDID detection remains the default.")
-                            wrapMode: Text.WordWrap
+                        Label { text: qsTr("HDMI mode") }
+                        ModernComboBox {
+                            objectName: "hdmiOutputMode"
                             Layout.fillWidth: true
-                            Layout.maximumWidth: parent.width
+                            Layout.minimumWidth: 0
+                            model: [qsTr("Automatic"), qsTr("Manual")]
+                            currentIndex: displayForceMode ? 1 : 0
+                            onActivated: displayForceMode = currentIndex === 1
                         }
-                        GridLayout {
-                            columns: 2
-                            enabled: displayForceMode
+                        ColumnLayout {
+                            visible: displayForceMode
                             Layout.fillWidth: true
-                            columnSpacing: 8
-                            Label { text: qsTr("Width") }
-                            SpinBox { from: 320; to: 7680; value: displayWidth; onValueModified: displayWidth = value }
-                            Label { text: qsTr("Height") }
-                            SpinBox { from: 240; to: 4320; value: displayHeight; onValueModified: displayHeight = value }
-                            Label { text: qsTr("Refresh rate (Hz)") }
-                            SpinBox { from: 20; to: 240; value: displayRefreshHz; onValueModified: displayRefreshHz = value }
+                            spacing: 8
+                            GridLayout {
+                                id: displayDimensions
+                                Layout.fillWidth: true
+                                columns: width >= 220 ? 3 : 1
+                                columnSpacing: 8
+                                rowSpacing: 6
+
+                                Repeater {
+                                    model: [
+                                        {label: qsTr("Width"), key: "displayWidth", min: 320, max: 7680},
+                                        {label: qsTr("Height"), key: "displayHeight", min: 240, max: 4320},
+                                        {label: qsTr("Refresh (Hz)"), key: "displayRefreshHz", min: 20, max: 240}
+                                    ]
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        Layout.preferredWidth: 1
+                                        spacing: 2
+                                        Label {
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            text: modelData.label
+                                            wrapMode: Text.WordWrap
+                                        }
+                                        TextField {
+                                            objectName: modelData.key + "Field"
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            text: String(page[modelData.key])
+                                            validator: RegExpValidator { regExp: /[0-9]{0,4}/ }
+                                            inputMethodHints: Qt.ImhDigitsOnly
+                                            Accessible.name: modelData.label
+                                            onEditingFinished: {
+                                                var value = Number(text)
+                                                if (value >= modelData.min && value <= modelData.max)
+                                                    page[modelData.key] = value
+                                                else
+                                                    text = String(page[modelData.key])
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Label {
+                                visible: piHdmiBootSettings && piSecondHdmiPort
+                                text: qsTr("HDMI port")
+                            }
+                            ModernComboBox {
+                                objectName: "hdmiConnector"
+                                visible: piHdmiBootSettings && piSecondHdmiPort
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                model: ["HDMI 0", "HDMI 1"]
+                                currentIndex: displayConnector
+                                onActivated: displayConnector = currentIndex
+                            }
+                            ImCheckBox {
+                                visible: piHdmiBootSettings
+                                text: qsTr("Force HDMI output")
+                                checked: displayForceHotplug
+                                onToggled: displayForceHotplug = checked
+                            }
                         }
                     }
                 }
@@ -1071,6 +1128,8 @@ Rectangle {
         var savedIpCameraBitrate = parseInt(imageWriter.getValue("ipCameraBitrate"))
         ipCameraBitrate = savedIpCameraBitrate >= 1 && savedIpCameraBitrate <= 20 ? savedIpCameraBitrate : 2
         displayForceMode = imageWriter.getBoolSetting("displayForceMode")
+        displayConnector = Number(imageWriter.getValue("displayConnector")) === 1 ? 1 : 0
+        displayForceHotplug = imageWriter.getBoolSetting("displayForceHotplug")
         var savedDisplayWidth = parseInt(imageWriter.getValue("displayWidth"))
         var savedDisplayHeight = parseInt(imageWriter.getValue("displayHeight"))
         var savedDisplayRefreshHz = parseInt(imageWriter.getValue("displayRefreshHz"))
@@ -1184,6 +1243,8 @@ Rectangle {
         camera2IpCameraPipeline = "rtspsrc location=rtsp://{IP}:554/stream=0 latency=0 ! rtph264depay"
         ipCameraBitrate = 2
         displayForceMode = false
+        displayConnector = 0
+        displayForceHotplug = false
         displayWidth = 1920
         displayHeight = 1080
         displayRefreshHz = 60
@@ -1251,6 +1312,8 @@ Rectangle {
         imageWriter.setSetting("camera2IpCameraPipeline", camera2IpCameraPipeline)
         imageWriter.setSetting("ipCameraBitrate", ipCameraBitrate)
         imageWriter.setSetting("displayForceMode", displayForceMode)
+        imageWriter.setSetting("displayConnector", piHdmiBootSettings && piSecondHdmiPort ? displayConnector : 0)
+        imageWriter.setSetting("displayForceHotplug", piHdmiBootSettings && displayForceHotplug)
         imageWriter.setSetting("displayWidth", displayWidth)
         imageWriter.setSetting("displayHeight", displayHeight)
         imageWriter.setSetting("displayRefreshHz", displayRefreshHz)

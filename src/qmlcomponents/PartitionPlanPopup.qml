@@ -21,6 +21,13 @@ Dialog {
     readonly property double originalRecordingsMiB: Math.floor(Number(plan.recordingsMaxBytes || 0) / (1024 * 1024))
     readonly property double maximumRecordingsMiB: originalRecordingsMiB - imageSizeDeltaMiB
     readonly property int systemStepMiB: 128
+    readonly property double maximumGrowthMiB: Math.min(
+        Math.floor(Number(plan.maximumPartitionGrowthBytes || 0) / 1048576),
+        originalRecordingsMiB - 64)
+    readonly property int maximumSystemMiB: originalSystemMiB + Math.max(0,
+        Math.floor((maximumGrowthMiB - configMiB + originalConfigMiB) / systemStepMiB) * systemStepMiB)
+    readonly property int maximumConfigMiB: Math.max(64,
+        originalConfigMiB + maximumGrowthMiB - systemMiB + originalSystemMiB)
     readonly property bool systemSizeAligned: !canResizeImage || (systemMiB - originalSystemMiB) % systemStepMiB === 0
     readonly property bool sizesFit: !canResizeImage || (systemSizeAligned &&
         imageSizeDeltaMiB * 1048576 <= Number(plan.maximumPartitionGrowthBytes || 0) && maximumRecordingsMiB >= 64)
@@ -61,11 +68,6 @@ Dialog {
     function resetImageSizes() {
         systemMiB = imageSizeMiB("rootfs")
         configMiB = imageSizeMiB("ohd_config")
-    }
-
-    function revealRecordingsSize() {
-        if (!automaticPartitioning)
-            Qt.callLater(function() { reviewScroll.contentY = Math.max(0, reviewScroll.contentHeight - reviewScroll.height) })
     }
 
     function partitionSize(partition) {
@@ -116,7 +118,6 @@ Dialog {
         if (automaticPartitioning || selectedRecordingsMiB > maximumRecordingsMiB)
             selectedRecordingsMiB = maximumRecordingsMiB
     }
-    onAutomaticPartitioningChanged: revealRecordingsSize()
     onAccepted: if (canErase && sizesFit) yes()
 
     contentItem: Item {
@@ -167,8 +168,6 @@ Dialog {
                 clip: true
                 contentWidth: reviewColumn.width
                 contentHeight: sections.height
-                onContentHeightChanged: dialog.revealRecordingsSize()
-                onHeightChanged: dialog.revealRecordingsSize()
                 flickableDirection: Flickable.VerticalFlick
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
@@ -318,53 +317,6 @@ Dialog {
                                     }
                                 }
                             }
-
-                            Flow {
-                                width: parent.width
-                                height: childrenRect.height
-                                visible: dialog.canResizeImage
-                                spacing: 16
-
-                                RowLayout {
-                                    spacing: 6
-                                    Label { text: qsTr("System") }
-                                    SpinBox {
-                                        objectName: "systemPartitionSize"
-                                        from: dialog.originalSystemMiB
-                                        to: 2147483647
-                                        stepSize: dialog.systemStepMiB
-                                        value: dialog.systemMiB
-                                        editable: true
-                                        Accessible.name: qsTr("System partition size in MiB")
-                                        onValueModified: dialog.systemMiB = value
-                                    }
-                                    Label { text: qsTr("MiB"); color: "#99b5c6" }
-                                }
-
-                                RowLayout {
-                                    spacing: 6
-                                    Label { text: qsTr("Configuration") }
-                                    SpinBox {
-                                        objectName: "configPartitionSize"
-                                        from: 64
-                                        to: 2147483647
-                                        value: dialog.configMiB
-                                        editable: true
-                                        Accessible.name: qsTr("Configuration partition size in MiB")
-                                        onValueModified: dialog.configMiB = value
-                                    }
-                                    Label { text: qsTr("MiB"); color: "#99b5c6" }
-                                }
-                            }
-
-                            Label {
-                                width: parent.width
-                                visible: dialog.canResizeImage && !dialog.sizesFit
-                                text: dialog.systemSizeAligned ? qsTr("The selected sizes do not fit on this device.")
-                                                               : qsTr("Increase the system size in %1 MiB steps.").arg(dialog.systemStepMiB)
-                                wrapMode: Text.Wrap
-                                color: "#ffb284"
-                            }
                         }
                     }
 
@@ -378,108 +330,79 @@ Dialog {
                         color: "#d0dce1"
                     }
 
-                    Rectangle {
+                    PartitionSizeCard {
                         width: parent.width
-                        height: recordingControls.implicitHeight + 16
-                        visible: dialog.canAdjust || !!dialog.recordingsPartition
-                        radius: 11
-                        color: "#102632"
-                        border.color: dialog.panelBorder
+                        visible: dialog.originalSystemMiB > 0
+                        title: qsTr("System")
+                        sizeText: dialog.sizeText(dialog.systemMiB * 1048576)
+                        iconSource: "../icons/ui/chip.svg"
+                        editable: dialog.canResizeImage
 
-                        Column {
-                            id: recordingControls
-                            x: 14
-                            y: 8
-                            width: parent.width - 28
-                            spacing: 4
-
-                            RowLayout {
-                                width: parent.width
-                                spacing: 12
-
-                                CheckBox {
-                                    objectName: "manualPartitioning"
-                                    Layout.fillWidth: true
-                                    Layout.preferredWidth: recordingControls.width * 0.39
-                                    Layout.maximumWidth: recordingControls.width * 0.42
-                                    visible: dialog.canAdjust
-                                    text: qsTr("Set recordings size")
-                                    checked: !dialog.automaticPartitioning
-                                    onToggled: dialog.automaticPartitioning = !checked
-                                }
-
-                                Rectangle {
-                                    visible: dialog.canAdjust
-                                    Layout.preferredWidth: 1
-                                    Layout.preferredHeight: 33
-                                    color: dialog.panelBorder
-                                }
-
-                                Canvas {
-                                    Layout.preferredWidth: 26
-                                    Layout.preferredHeight: 30
-                                    onPaint: {
-                                        var ctx = getContext("2d")
-                                        ctx.clearRect(0, 0, width, height)
-                                        ctx.strokeStyle = "#ffa53c"
-                                        ctx.lineWidth = 2.4
-                                        ctx.beginPath()
-                                        ctx.ellipse(2, 3, width - 4, 9)
-                                        ctx.moveTo(2, 8)
-                                        ctx.lineTo(2, 22)
-                                        ctx.quadraticCurveTo(width / 2, 33, width - 2, 22)
-                                        ctx.lineTo(width - 2, 8)
-                                        ctx.moveTo(2, 15)
-                                        ctx.quadraticCurveTo(width / 2, 26, width - 2, 15)
-                                        ctx.stroke()
-                                    }
-                                }
-
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 1
-                                    Label { text: qsTr("Recordings"); color: "#99b5c6"; font.pixelSize: 11 }
-                                    Label {
-                                        text: dialog.sizeText(dialog.recordingsPartition ?
-                                            dialog.partitionSize(dialog.recordingsPartition) :
-                                            (dialog.automaticPartitioning ? dialog.maximumRecordingsMiB * 1048576 : dialog.selectedRecordingsBytes))
-                                        font.pixelSize: 22
-                                        font.bold: true
-                                        color: "#f3f7fa"
-                                    }
-                                }
-
-                                ModernActionButton {
-                                    visible: dialog.canAdjust
-                                    implicitWidth: 38
-                                    implicitHeight: 38
-                                    text: "✎"
-                                    Accessible.name: qsTr("Edit recordings size")
-                                    onClicked: {
-                                        dialog.automaticPartitioning = false
-                                        recordingsSlider.forceActiveFocus()
-                                    }
-                                }
-                            }
-
-                            RowLayout {
-                                width: parent.width
-                                visible: dialog.canAdjust && !dialog.automaticPartitioning
-
-                                Slider {
-                                    id: recordingsSlider
-                                    objectName: "recordingsSizeSlider"
-                                    Layout.fillWidth: true
-                                    from: 64
-                                    to: Math.max(64, dialog.maximumRecordingsMiB)
-                                    stepSize: 1
-                                    snapMode: Slider.SnapAlways
-                                    value: dialog.selectedRecordingsMiB
-                                    onMoved: dialog.selectedRecordingsMiB = Math.round(value)
-                                    Accessible.name: qsTr("Recordings size")
-                                }
-                            }
+                        controls: Slider {
+                            objectName: "systemPartitionSize"
+                            Layout.fillWidth: true
+                            from: dialog.originalSystemMiB
+                            to: dialog.maximumSystemMiB
+                            stepSize: dialog.systemStepMiB
+                            snapMode: Slider.SnapAlways
+                            value: Math.min(to, dialog.systemMiB)
+                            Accessible.name: qsTr("System partition size")
+                            onMoved: dialog.systemMiB = Math.round(value)
                         }
+                    }
+
+                    PartitionSizeCard {
+                        width: parent.width
+                        visible: dialog.originalConfigMiB > 0
+                        title: qsTr("Configuration")
+                        sizeText: dialog.sizeText(dialog.configMiB * 1048576)
+                        iconSource: "../icons/ui/settings.svg"
+                        editable: dialog.canResizeImage
+
+                        controls: Slider {
+                            objectName: "configPartitionSize"
+                            Layout.fillWidth: true
+                            from: 64
+                            to: dialog.maximumConfigMiB
+                            stepSize: 1
+                            snapMode: Slider.SnapAlways
+                            value: Math.min(to, dialog.configMiB)
+                            Accessible.name: qsTr("Configuration partition size")
+                            onMoved: dialog.configMiB = Math.round(value)
+                        }
+                    }
+
+                    PartitionSizeCard {
+                        width: parent.width
+                        visible: dialog.canAdjust || !!dialog.recordingsPartition
+                        title: qsTr("Recordings")
+                        sizeText: dialog.sizeText(dialog.recordingsPartition ?
+                            dialog.partitionSize(dialog.recordingsPartition) :
+                            (dialog.automaticPartitioning ? dialog.maximumRecordingsMiB * 1048576 : dialog.selectedRecordingsBytes))
+                        editable: dialog.canAdjust
+
+                        controls: Slider {
+                            objectName: "recordingsSizeSlider"
+                            Layout.fillWidth: true
+                            from: 64
+                            to: Math.max(64, dialog.maximumRecordingsMiB)
+                            stepSize: 1
+                            snapMode: Slider.SnapAlways
+                            value: Math.min(to, dialog.selectedRecordingsMiB)
+                            onMoved: {
+                                dialog.selectedRecordingsMiB = Math.round(value)
+                                dialog.automaticPartitioning = dialog.selectedRecordingsMiB === to
+                            }
+                            Accessible.name: qsTr("Recordings size")
+                        }
+                    }
+                    Label {
+                        width: parent.width
+                        visible: dialog.canResizeImage && !dialog.sizesFit
+                        text: dialog.systemSizeAligned ? qsTr("The selected sizes do not fit on this device.")
+                                                       : qsTr("Increase the system size in %1 MiB steps.").arg(dialog.systemStepMiB)
+                        wrapMode: Text.Wrap
+                        color: "#ffb284"
                     }
                 }
             }

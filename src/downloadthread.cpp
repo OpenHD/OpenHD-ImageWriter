@@ -1385,7 +1385,7 @@ bool DownloadThread::_customizeImage()
             message = tr("Error writing settings.json on FAT partition");
             break;
         case OpenHDImageCustomizer::Error::WriteBootConfiguration:
-            message = tr("Error preparing Raspberry Pi boot animation settings");
+            message = tr("Error writing Raspberry Pi boot configuration");
             break;
         case OpenHDImageCustomizer::Error::QOpenHDConfigNotFound:
             message = tr("QOpenHD.conf not found at the selected path.");

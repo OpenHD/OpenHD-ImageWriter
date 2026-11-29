@@ -12,6 +12,7 @@ permissions:
 
 env:
   BUILD_TYPE: Release
+  OPENHD_BUILD_NUMBER: ${{ github.run_number }}
 
 jobs:
   aur:
@@ -43,7 +44,7 @@ jobs:
           mkdir aur-build
           cp PKGBUILD aur-build/
           chown -R builder:builder aur-build
-          sudo -u builder env SOURCE_REPO="$GITHUB_WORKSPACE" bash -c '
+          sudo -u builder env SOURCE_REPO="$GITHUB_WORKSPACE" OPENHD_BUILD_NUMBER="$OPENHD_BUILD_NUMBER" bash -c '
             cd aur-build
             sed -i "s|git+https://github.com/OpenHD/OpenHD-ImageWriter.git#branch=dev-release|git+file://${SOURCE_REPO}#commit=$(git -C "$SOURCE_REPO" rev-parse HEAD)|" PKGBUILD
             makepkg --syncdeps --cleanbuild --force --noconfirm
@@ -117,7 +118,8 @@ jobs:
           source_dir=$(mktemp -d)
           cp -a . "$source_dir/source"
           cd "$source_dir/source"
-          debuild --preserve-envvar PATH -uc -us
+          sed -i "1s/(4\.2\.0)/(4.2.$OPENHD_BUILD_NUMBER)/" debian/changelog
+          debuild --preserve-envvar PATH --preserve-envvar OPENHD_BUILD_NUMBER -uc -us
           for package in "$source_dir"/openhdimagewriter_*.deb; do
             listing=$(dpkg-deb -c "$package")
             printf '%s\n' "$listing" | grep -q './usr/bin/openhd-fs-resize$'
@@ -230,7 +232,9 @@ jobs:
 
       - name: Create DMG
         run: |
-          dmg="OpenHDImageWriter-macOS-${{ matrix.arch }}.dmg"
+          version=$(awk -F '"' '/^#define IMAGER_VERSION_STR / { print $2 }' build/imager_build_version.h)
+          test -n "$version"
+          dmg="OpenHDImageWriter-$version-macOS-${{ matrix.arch }}.dmg"
           staging="$(mktemp -d)"
           trap 'rm -rf "$staging"' EXIT
           mkdir "$staging/payload"
@@ -252,7 +256,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: OpenHDImageWriter-macOS-${{ matrix.arch }}
-          path: src/build/OpenHDImageWriter-macOS-${{ matrix.arch }}.dmg
+          path: src/build/OpenHDImageWriter-*-macOS-${{ matrix.arch }}.dmg
           if-no-files-found: error
   backend-linux:
     runs-on: ubuntu-24.04

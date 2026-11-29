@@ -381,6 +381,8 @@ function applyProfile(imageWriter, p) {
         imageWriter.setSetting("mode", extra.debug ? "debug" : role);
     } catch(e) {}
     imageWriter.setSetting("hotSpot", p.craftHotSpot || "");
+    imageWriter.setSetting("displayConnector", 0);
+    imageWriter.setSetting("displayForceHotplug", false);
 
     if (role === "ground") {
         imageWriter.setSetting("displayForceMode", p.craftDisplayForceMode !== undefined ? p.craftDisplayForceMode : false);

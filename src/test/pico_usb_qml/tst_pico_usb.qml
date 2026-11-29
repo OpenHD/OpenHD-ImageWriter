@@ -4,6 +4,7 @@ import "../.." as ImageWriter
 import "../../qmlcomponents" as Components
 
 Item {
+    id: testRoot
     width: 1100
     height: 800
     property bool configureOpened: false
@@ -30,6 +31,39 @@ Item {
     TestCase {
         name: "PicoUsbOptions"
         when: windowShown
+        function test_display_controls_fit_at_minimum_width() {
+            var previousWidth = testRoot.width
+            testRoot.width = 640
+            options.picoDefaultsMode = false
+            options.sbc = "rpi"
+            options.platform = "rpi4"
+            options.bootType = "Ground"
+            options.displayForceMode = false
+            options.open()
+            var card = findChild(options, "displaySettingsCard")
+            var widthField = findChild(card, "displayWidthField")
+            verify(card.visible && !widthField.visible)
+            options.displayForceMode = true
+            var names = ["hdmiOutputMode", "hdmiConnector", "displayWidthField",
+                         "displayHeightField", "displayRefreshHzField"]
+            tryVerify(function() {
+                return names.every(function(name) {
+                    var control = findChild(card, name)
+                    if (!control.visible || control.width <= 0) return false
+                    var topLeft = control.mapToItem(card, 0, 0)
+                    var bottomRight = control.mapToItem(card, control.width, control.height)
+                    return topLeft.x >= -1 && topLeft.y >= -1 &&
+                        bottomRight.x <= card.width + 1 && bottomRight.y <= card.height + 1
+                })
+            })
+            options.platform = "rpi3"
+            verify(!findChild(card, "hdmiConnector").visible)
+            options.close()
+            options.displayForceMode = false
+            options.bootType = ""
+            options.picoDefaultsMode = true
+            testRoot.width = previousWidth
+        }
         function test_optional_pico_settings() {
             configureOpened = false
             compare(findChild(review, "picoEthernetLinkCheck"), null)

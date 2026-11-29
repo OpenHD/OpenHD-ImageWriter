@@ -2322,6 +2322,8 @@ Rectangle {
         imageWriter.setSetting("camera2IpCameraPipeline", "")
         imageWriter.setSetting("ipCameraBitrate", "")
         imageWriter.setSetting("displayForceMode", false)
+        imageWriter.setSetting("displayConnector", 0)
+        imageWriter.setSetting("displayForceHotplug", false)
         imageWriter.setSetting("displayWidth", "")
         imageWriter.setSetting("displayHeight", "")
         imageWriter.setSetting("displayRefreshHz", "")

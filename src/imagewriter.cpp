@@ -20,6 +20,7 @@
 #include "nxpflashthread.h"
 #include "partitionimagereader.h"
 #include "picodiskresize.h"
+#include "imager_build_version.h"
 #include <random>
 #include <QDir>
 #include <QFile>

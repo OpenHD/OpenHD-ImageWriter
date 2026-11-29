@@ -17,10 +17,177 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QSettings>
-#include <QSaveFile>
 #include <QRegularExpression>
 #include <QUrl>
 #include <QtGlobal>
+
+namespace {
+bool hasSecondPiHdmiPort(const QString &platform)
+{
+    return platform == "rpi4" || platform == "cm4" || platform == "rpi5" ||
+           platform == "rpi400" || platform == "rpi500" || platform == "cm5";
+}
+
+int piHdmiPort(const QSettings &settings)
+{
+    const QString platform = settings.value("platform").toString();
+    return hasSecondPiHdmiPort(platform) && settings.value("displayConnector").toInt() == 1 ? 1 : 0;
+}
+
+QString piFilterFamily(const QString &platform)
+{
+    if (platform == "rpi400" || platform == "cm4") return QStringLiteral("pi4");
+    if (platform == "rpi500" || platform == "cm5") return QStringLiteral("pi5");
+    if (platform == "rpi-cm3") return QStringLiteral("pi3");
+    if (platform.startsWith("rpi")) return platform.mid(1);
+    return platform;
+}
+
+enum class PiDisplayDriver { Firmware, FullKms };
+
+void detectPiDisplayDriver(const QDir &boot, const QString &config, const QString &model,
+                           PiDisplayDriver &driver, bool &firmwareModeDisabled,
+                           int &remainingIncludes, int depth = 0)
+{
+    // Follow firmware includes rooted on the same boot partition.
+    if (depth > 8) return;
+    bool active = true;
+    for (QString line : config.split('\n')) {
+        const int comment = line.indexOf('#');
+        if (comment >= 0) line.truncate(comment);
+        line = line.trimmed();
+        if (line.startsWith('[') && line.endsWith(']')) {
+            const QString section = line.mid(1, line.size() - 2).toLower();
+            active = section == "all" || section == piFilterFamily(model) || section == model;
+        } else if (active && line.startsWith("include ", Qt::CaseInsensitive) && remainingIncludes > 0) {
+            const QString name = QDir::cleanPath(line.mid(8).trimmed());
+            if (QDir::isAbsolutePath(name) || name == ".." || name.startsWith("../"))
+                continue;
+            --remainingIncludes;
+            QFile file(boot.filePath(name));
+            if (file.size() <= 65536 && file.open(QIODevice::ReadOnly))
+                detectPiDisplayDriver(boot, QString::fromUtf8(file.readAll()), model, driver,
+                                      firmwareModeDisabled, remainingIncludes, depth + 1);
+        } else if (active) {
+            const int equals = line.indexOf('=');
+            if (equals < 0) continue;
+            const QString key = line.left(equals).trimmed().toLower();
+            if (key == "disable_fw_kms_setup") firmwareModeDisabled = line.mid(equals + 1).trimmed() == "1";
+            if (key != "dtoverlay") continue;
+            const QString overlay = line.mid(equals + 1).section(',', 0, 0).trimmed().toLower();
+            if (overlay == "vc4-kms-v3d" || overlay.startsWith("vc4-kms-v3d-pi"))
+                driver = PiDisplayDriver::FullKms;
+            else if (overlay == "vc4-fkms-v3d" || overlay.startsWith("vc4-fkms-v3d-pi"))
+                driver = PiDisplayDriver::Firmware;
+        }
+    }
+}
+
+int ceaHdmiMode(int width, int height, int hz)
+{
+    static const struct { int width, height, hz, mode; } modes[] = {
+        {640, 480, 60, 1}, {720, 480, 60, 2}, {720, 576, 50, 17},
+        {1280, 720, 50, 19}, {1280, 720, 60, 4}, {1280, 720, 120, 47},
+        {1920, 1080, 24, 32}, {1920, 1080, 25, 33}, {1920, 1080, 30, 34},
+        {1920, 1080, 50, 31}, {1920, 1080, 60, 16}, {1920, 1080, 120, 63},
+        {3840, 2160, 24, 93}, {3840, 2160, 25, 94}, {3840, 2160, 30, 95},
+        {3840, 2160, 50, 96}, {3840, 2160, 60, 97}
+    };
+    for (const auto &mode : modes)
+        if (mode.width == width && mode.height == height && mode.hz == hz)
+            return mode.mode;
+    return 0;
+}
+
+int cvtAspect(int width, int height)
+{
+    static const struct { int width, height; } ratios[] = {
+        {4, 3}, {14, 9}, {16, 9}, {5, 4}, {16, 10}, {15, 9}, {21, 9}
+    };
+    for (int i = 0; i < 7; ++i)
+        if (width * ratios[i].height == height * ratios[i].width) return i + 1;
+    return 3;
+}
+
+bool saveBootFile(const QString &path, const QByteArray &data)
+{
+    QSaveFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
+}
+
+bool applyPiHdmiMode(const QDir &boot, const QSettings &settings)
+{
+    if (settings.value("sbc").toString() != "rpi" || settings.value("bootType").toString() != "Ground" ||
+        !settings.value("displayForceMode").toBool())
+        return true;
+
+    const QString model = settings.value("platform").toString();
+    QFile config(boot.filePath("config.txt"));
+    if (!config.open(QIODevice::ReadOnly)) return false;
+    const QByteArray originalConfig = config.readAll();
+    config.close();
+    QString updated = QString::fromUtf8(originalConfig);
+    static const QRegularExpression managedBlock(
+        QStringLiteral("(?m)^\\[all\\]\\r?\\n# OpenHD HDMI mode\\r?\\n[\\s\\S]*?^# End OpenHD HDMI mode\\r?\\n?"));
+    updated.remove(managedBlock);
+
+    PiDisplayDriver driver = piFilterFamily(model) == "pi5" ? PiDisplayDriver::FullKms : PiDisplayDriver::Firmware;
+    int remainingIncludes = 32;
+    bool firmwareModeDisabled = false;
+    detectPiDisplayDriver(boot, updated, model, driver, firmwareModeDisabled, remainingIncludes);
+
+    const int width = qBound(320, settings.value("displayWidth", 1920).toInt(), 7680);
+    const int height = qBound(240, settings.value("displayHeight", 1080).toInt(), 4320);
+    const int hz = qBound(20, settings.value("displayRefreshHz", 60).toInt(), 240);
+    const int port = piHdmiPort(settings);
+    const bool force = settings.value("displayForceHotplug").toBool();
+    const int cea = ceaHdmiMode(width, height, hz);
+    QStringList lines{QStringLiteral("[all]"), QStringLiteral("# OpenHD HDMI mode")};
+    QByteArray originalCmdline;
+    QByteArray newCmdline;
+    const QString cmdlinePath = boot.filePath("cmdline.txt");
+    if (driver == PiDisplayDriver::FullKms) {
+        QFile cmdline(cmdlinePath);
+        if (!cmdline.open(QIODevice::ReadOnly)) return false;
+        originalCmdline = cmdline.readAll();
+        const QString prefix = QStringLiteral("video=HDMI-A-%1:").arg(port + 1);
+        QStringList tokens = QString::fromUtf8(originalCmdline).split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
+        QString connectorOptions;
+        for (int i = tokens.size() - 1; i >= 0; --i) {
+            if (!tokens[i].startsWith(prefix, Qt::CaseInsensitive)) continue;
+            const int comma = tokens[i].indexOf(',');
+            if (comma > 0 && connectorOptions.isEmpty()) connectorOptions = tokens[i].mid(comma);
+            tokens.removeAt(i);
+        }
+        tokens.append(prefix + QStringLiteral("%1x%2%3@%4%5").arg(width).arg(height)
+                      .arg(cea ? QString() : QStringLiteral("M")).arg(hz).arg(force ? QStringLiteral("D") : QString()) +
+                      connectorOptions);
+        newCmdline = (tokens.join(' ') + '\n').toUtf8();
+        if (!firmwareModeDisabled)
+            lines.append(QStringLiteral("disable_fw_kms_setup=1"));
+    } else {
+        const QString suffix = hasSecondPiHdmiPort(model) ? QStringLiteral(":%1").arg(port) : QString();
+        lines.append(QStringLiteral("hdmi_group%1=%2").arg(suffix).arg(cea ? 1 : 2));
+        lines.append(QStringLiteral("hdmi_mode%1=%2").arg(suffix).arg(cea ? cea : 87));
+        if (!cea)
+            lines.append(QStringLiteral("hdmi_cvt%1=%2 %3 %4 %5 0 0 0").arg(suffix).arg(width).arg(height).arg(hz)
+                         .arg(cvtAspect(width, height)));
+        if (force)
+            lines.append(QStringLiteral("hdmi_force_hotplug%1=1").arg(suffix));
+    }
+    const QString eol = originalConfig.contains("\r\n") ? QStringLiteral("\r\n") : QStringLiteral("\n");
+    if (lines.size() > 2) {
+        lines.append(QStringLiteral("# End OpenHD HDMI mode"));
+        if (!updated.isEmpty() && !updated.endsWith('\n')) updated += eol;
+        updated += lines.join(eol) + eol;
+    }
+    const bool commandChanged = !newCmdline.isEmpty() && newCmdline != originalCmdline;
+    if (commandChanged && !saveBootFile(cmdlinePath, newCmdline)) return false;
+    if (updated.toUtf8() == originalConfig || saveBootFile(config.fileName(), updated.toUtf8())) return true;
+    if (commandChanged) saveBootFile(cmdlinePath, originalCmdline);
+    return false;
+}
+}
 
 QString OpenHDImageCustomizer::cameraTypeForName(const QString &cameraName, const QString &sbc)
 {
@@ -140,7 +307,7 @@ QJsonObject OpenHDImageCustomizer::buildSettings(const QSettings &settings)
             openhdSettings.insert("display_width", displayWidth);
             openhdSettings.insert("display_height", displayHeight);
             openhdSettings.insert("display_refresh_hz", displayRefreshHz);
-            openhdSettings.insert("display_connector", "HDMI-A-1");
+            openhdSettings.insert("display_connector", QStringLiteral("HDMI-A-%1").arg(sbc == "rpi" ? piHdmiPort(settings) + 1 : 1));
         }
     }
 
@@ -174,7 +341,8 @@ QJsonObject OpenHDImageCustomizer::initialConfiguration(const QSettings &setting
     QJsonObject selections;
     for (const auto &key : {"bootType", "platform", "sbc", "camera", "camera2", "cameraResolution", "camera2Resolution",
          "cameraPort", "camera2Port", "ipCameraAddress", "ipCameraPipeline", "camera2IpCameraAddress", "camera2IpCameraPipeline",
-         "ipCameraBitrate", "displayForceMode", "displayWidth", "displayHeight", "displayRefreshHz", "mode", "hotSpot",
+         "ipCameraBitrate", "displayForceMode", "displayWidth", "displayHeight", "displayRefreshHz",
+         "displayConnector", "displayForceHotplug", "mode", "hotSpot",
          "useSettings", "mapboxApiKey", "disableEthernetLink", "initialParameterDefaults", "language"})
         if (settings.contains(key)) selections.insert(key, QJsonValue::fromVariant(settings.value(key)));
     selections.insert("mode", file.value("role"));
@@ -251,6 +419,8 @@ OpenHDImageCustomizer::Result OpenHDImageCustomizer::apply(const QString &bootPa
 {
     const Result bootResult = prepareBootSplash(bootPartition);
     if (!bootResult.succeeded()) return bootResult;
+    if (!applyPiHdmiMode(QDir(bootPartition), settings))
+        return Result(Error::WriteBootConfiguration);
 
     QDir openhdDir(QDir(bootPartition).filePath("openhd"));
     if (!openhdDir.exists() && !openhdDir.mkpath("."))

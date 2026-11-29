@@ -262,6 +262,64 @@ bool testBootSplashPreparation()
                  "Missing boot files on a supported image did not report failure");
 }
 
+bool testPiGroundHdmiConfiguration()
+{
+    QTemporaryDir directory;
+    QSettings settings(directory.filePath("writer.ini"), QSettings::IniFormat);
+    const QString boot = directory.filePath("boot");
+    QDir().mkpath(boot);
+    const QDir files(boot);
+    const auto read = [&files](const QString &name) {
+        QFile file(files.filePath(name));
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    };
+    settings.setValue("sbc", "rpi");
+    settings.setValue("platform", "rpi4");
+    settings.setValue("bootType", "Ground");
+    settings.setValue("displayConnector", 1);
+    settings.setValue("displayForceHotplug", true);
+    const QByteArray config = "gpu_mem=128\n[pi5]\ndtoverlay=vc4-kms-v3d\n[pi4]\ninclude Legacy.cfg\n";
+    const QByteArray cmdline = "root=PARTUUID=1234-02 rootwait video=HDMI-A-1:1280x720@60 "
+                               "video=HDMI-A-2:800x600@50 video=HDMI-A-2:640x480@60,rotate=90\n";
+    writeFile(files.filePath("config.txt"), config);
+    writeFile(files.filePath("Legacy.cfg"), "dtoverlay=vc4-fkms-v3d\n");
+    writeFile(files.filePath("cmdline.txt"), cmdline);
+    if (!check(OpenHDImageCustomizer::apply(boot, settings).succeeded() &&
+               read("config.txt") == config && read("cmdline.txt") == cmdline,
+               "Automatic Pi HDMI mode changed boot files"))
+        return false;
+    settings.setValue("displayForceMode", true);
+    if (!check(OpenHDImageCustomizer::apply(boot, settings).succeeded(), "Pi FKMS HDMI mode failed"))
+        return false;
+    QByteArray result = read("config.txt");
+    if (!check(result.startsWith(config) && result.contains("hdmi_group:1=1\n") &&
+               result.contains("hdmi_mode:1=16\n") && result.contains("hdmi_force_hotplug:1=1\n") &&
+               read("cmdline.txt") == cmdline, "Pi FKMS lost boot settings or wrote the wrong HDMI mode"))
+        return false;
+    settings.setValue("displayWidth", 1024);
+    settings.setValue("displayHeight", 600);
+    if (!check(OpenHDImageCustomizer::apply(boot, settings).succeeded() &&
+               read("config.txt").contains("hdmi_mode:1=87\n") &&
+               read("config.txt").contains("hdmi_cvt:1=1024 600 60 3 0 0 0\n") &&
+               read("config.txt").count("hdmi_mode:1=") == 1, "Pi FKMS custom timings were not replaced"))
+        return false;
+
+    settings.setValue("platform", "rpi5");
+    if (!check(OpenHDImageCustomizer::apply(boot, settings).succeeded(), "Pi KMS HDMI mode failed"))
+        return false;
+    result = read("cmdline.txt");
+    const auto kmsConfig = read("config.txt");
+    if (!check(result.contains("video=HDMI-A-2:1024x600M@60D,rotate=90") &&
+               result.contains("video=HDMI-A-1:1280x720@60") && result.contains("root=PARTUUID=1234-02") &&
+               result.count("video=HDMI-A-2:") == 1 && result.count('\n') == 1 &&
+               kmsConfig.startsWith(config) && kmsConfig.count("disable_fw_kms_setup=1") == 1 &&
+               !kmsConfig.contains("hdmi_mode:1="), "Pi KMS lost boot settings or duplicated a mode override"))
+        return false;
+    return check(OpenHDImageCustomizer::apply(boot, settings).succeeded() &&
+                 read("config.txt") == kmsConfig && read("cmdline.txt") == result,
+                 "Repeated Pi KMS customization changed the boot files");
+}
+
 bool testGroundOfflineMapInstall()
 {
     QTemporaryDir temporaryDirectory;
@@ -1344,6 +1402,7 @@ int main(int argc, char *argv[])
     failures += testImageNameRoleOverrides() ? 0 : 1;
     failures += testCustomizationInstall() ? 0 : 1;
     failures += testBootSplashPreparation() ? 0 : 1;
+    failures += testPiGroundHdmiConfiguration() ? 0 : 1;
     failures += testGroundOfflineMapInstall() ? 0 : 1;
     failures += testInvalidCertificateRejected() ? 0 : 1;
     failures += testStorageSelection() ? 0 : 1;

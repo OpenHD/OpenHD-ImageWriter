@@ -17,11 +17,10 @@ option(OPENHD_BUNDLE_MAP_RENDERER "Bundle the MapLibre desktop offline-map rende
 project(OpenHDImageWriter LANGUAGES CXX C)
 set(IMAGER_VERSION_MAJOR 4)
 set(IMAGER_VERSION_MINOR 2)
-set(IMAGER_VERSION_PATCH 0)
+set(OPENHD_BUILD_NUMBER "$ENV{OPENHD_BUILD_NUMBER}" CACHE STRING
+    "Build number shared by release packages, or empty to increment the local build number")
+set(IMAGER_VERSION_PATCH "__OPENHD_BUILD_PATCH__")
 set(IMAGER_VERSION_STR "${IMAGER_VERSION_MAJOR}.${IMAGER_VERSION_MINOR}.${IMAGER_VERSION_PATCH}")
-set(IMAGER_VERSION_CSV "${IMAGER_VERSION_MAJOR},${IMAGER_VERSION_MINOR},${IMAGER_VERSION_PATCH},0")
-add_definitions(-DIMAGER_VERSION_STR="${IMAGER_VERSION_STR}")
-add_definitions(-DIMAGER_VERSION_CSV=${IMAGER_VERSION_CSV})
 
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 set(CMAKE_AUTOMOC ON)
@@ -289,7 +288,7 @@ if (WIN32)
 
     configure_file(
         "${CMAKE_CURRENT_SOURCE_DIR}/windows/openhdimagewriter.nsi.in"
-        "${CMAKE_CURRENT_BINARY_DIR}/openhdimagewriter.nsi"
+        "${CMAKE_CURRENT_BINARY_DIR}/openhdimagewriter.nsi.base"
         @ONLY)
     configure_file(
         "${CMAKE_CURRENT_SOURCE_DIR}/windows/install-rockusb.ps1"
@@ -369,6 +368,8 @@ elseif(APPLE)
     find_library(Security Security)
     set(EXTRALIBS ${EXTRALIBS} ${CoreFoundation} ${DiskArbitration} ${IOKit} ${Security} ${Cocoa})
     set_target_properties(${PROJECT_NAME} PROPERTIES MACOSX_BUNDLE YES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/mac/Info.plist.in)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/mac/Info.plist.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/OpenHDImageWriter.Info.plist.base" @ONLY)
 
     find_program(MACDEPLOYQT "macdeployqt" PATHS "${Qt5_DIR}/../../../bin")
     if (NOT MACDEPLOYQT)
@@ -397,7 +398,7 @@ else()
 
     configure_file(
         "${CMAKE_CURRENT_SOURCE_DIR}/linux/openhdimagewriter.metainfo.xml.in"
-        "${CMAKE_CURRENT_BINARY_DIR}/openhdimagewriter.metainfo.xml"
+        "${CMAKE_CURRENT_BINARY_DIR}/openhdimagewriter.metainfo.xml.base"
         @ONLY)
 
     install(TARGETS OpenHDImageWriter DESTINATION bin)
@@ -483,6 +484,20 @@ elseif(TARGET LibLZMA::LibLZMA)
 endif()
 
 target_sources(${PROJECT_NAME} PRIVATE picodiskresize.cpp)
+add_custom_target(OpenHDImageWriterBuildVersion
+    COMMAND "${CMAKE_COMMAND}"
+        "-DBUILD_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DBUILD_NUMBER=${OPENHD_BUILD_NUMBER}"
+        "-DVERSION_MAJOR=${IMAGER_VERSION_MAJOR}"
+        "-DVERSION_MINOR=${IMAGER_VERSION_MINOR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ImagerBuildVersion.cmake"
+    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/imager_build_version.h"
+    VERBATIM)
+add_dependencies(${PROJECT_NAME} OpenHDImageWriterBuildVersion)
+if(WIN32)
+    set_property(SOURCE windows/openhdimagewriter.rc APPEND PROPERTY OBJECT_DEPENDS
+        "${CMAKE_CURRENT_BINARY_DIR}/imager_build_version.h")
+endif()
 
 find_program(OPENHD_GO_EXECUTABLE NAMES go)
 if(OPENHD_GO_EXECUTABLE)
