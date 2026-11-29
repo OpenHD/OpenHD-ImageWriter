@@ -89,7 +89,7 @@ int ceaHdmiMode(int width, int height, int hz)
         {640, 480, 60, 1}, {720, 480, 60, 2}, {720, 576, 50, 17},
         {1280, 720, 50, 19}, {1280, 720, 60, 4}, {1280, 720, 120, 47},
         {1920, 1080, 24, 32}, {1920, 1080, 25, 33}, {1920, 1080, 30, 34},
-        {1920, 1080, 50, 31}, {1920, 1080, 60, 16}, {1920, 1080, 120, 63},
+        {1920, 1080, 50, 31}, {1920, 1080, 60, 16}, {1920, 1080, 100, 64}, {1920, 1080, 120, 63},
         {3840, 2160, 24, 93}, {3840, 2160, 25, 94}, {3840, 2160, 30, 95},
         {3840, 2160, 50, 96}, {3840, 2160, 60, 97}
     };
@@ -307,8 +307,13 @@ QJsonObject OpenHDImageCustomizer::buildSettings(const QSettings &settings)
             openhdSettings.insert("display_width", displayWidth);
             openhdSettings.insert("display_height", displayHeight);
             openhdSettings.insert("display_refresh_hz", displayRefreshHz);
-            openhdSettings.insert("display_connector", QStringLiteral("HDMI-A-%1").arg(sbc == "rpi" ? piHdmiPort(settings) + 1 : 1));
-            if (sbc == "zero3w")
+            const bool rock5DualHdmi = sbc == "rock-5a" || sbc == "rock-5b";
+            const int port = sbc == "rpi" ? piHdmiPort(settings) :
+                (rock5DualHdmi && settings.value("displayConnector").toInt() == 1 ? 1 : 0);
+            openhdSettings.insert("display_connector", QStringLiteral("HDMI-A-%1").arg(port + 1));
+            if (sbc == "rpi" || rock5DualHdmi || sbc == "radxa-cm5" || sbc == "radxa-cm3" ||
+                sbc == "rock-3a" || sbc == "rock-3b" || sbc == "rock-3c" || sbc == "zero3w" ||
+                sbc == "orqa" || sbc == "nxp-imx8")
                 openhdSettings.insert("display_force_hotplug", settings.value("displayForceHotplug").toBool());
         }
     }

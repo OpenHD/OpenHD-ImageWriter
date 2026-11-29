@@ -295,23 +295,12 @@ void NxpFlashThread::run()
         // the normal flash transport and leaves the package's boot/reset sequence intact.
         QFile storageManifest(scriptDirectory.filePath("openhd-storage.json"));
         QFile originalScript(scripts.first());
-        QJsonObject configPartition;
-        if (storageManifest.open(QIODevice::ReadOnly)) {
-            const auto manifest = QJsonDocument::fromJson(storageManifest.readAll()).object();
-            if (manifest.value("schema_version").toInt() == 1) {
-                for (const auto &entry : manifest.value("partitions").toArray()) {
-                    if (entry.toObject().value("name") == "config") configPartition = entry.toObject();
-                }
-            }
-        }
         const QString configImage = scriptDirectory.filePath("config.img");
-        if (configPartition.value("filesystem") != "vfat" ||
-            configPartition.value("first_lba").toDouble() != 4997120 ||
-            configPartition.value("last_lba").toDouble() != 5259263 ||
-            QFileInfo(configImage).size() != 128LL * 1024 * 1024 ||
+        if (!storageManifest.open(QIODevice::ReadOnly) ||
             !originalScript.open(QIODevice::ReadOnly) ||
-            !originalScript.readAll().contains("flash -raw2sparse config config.img")) {
-            emit error(tr("This NXP image does not support automatic configuration. Select a current ORQA image with an OpenHD config partition. Nothing has been flashed."));
+            !NxpFirmwareLayout::supportsConfigImage(QJsonDocument::fromJson(storageManifest.readAll()).object(),
+                                                   QFileInfo(configImage).size(), originalScript.readAll())) {
+            emit error(tr("This NXP image does not support automatic configuration. Select an NXP image with an OpenHD config partition. Nothing has been flashed."));
             return;
         }
         originalScript.close();

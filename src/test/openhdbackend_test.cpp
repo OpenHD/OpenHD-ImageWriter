@@ -296,6 +296,13 @@ bool testPiGroundHdmiConfiguration()
                result.contains("hdmi_mode:1=16\n") && result.contains("hdmi_force_hotplug:1=1\n") &&
                read("cmdline.txt") == cmdline, "Pi FKMS lost boot settings or wrote the wrong HDMI mode"))
         return false;
+    settings.setValue("displayRefreshHz", 100);
+    if (!check(OpenHDImageCustomizer::apply(boot, settings).succeeded() &&
+               read("config.txt").contains("hdmi_mode:1=64\n") &&
+               !read("config.txt").contains("hdmi_cvt"),
+               "Pi FKMS did not use CTA mode 64 for 1080p100"))
+        return false;
+    settings.setValue("displayRefreshHz", 60);
     settings.setValue("displayWidth", 1024);
     settings.setValue("displayHeight", 600);
     if (!check(OpenHDImageCustomizer::apply(boot, settings).succeeded() &&
@@ -315,12 +322,21 @@ bool testPiGroundHdmiConfiguration()
                kmsConfig.startsWith(config) && kmsConfig.count("disable_fw_kms_setup=1") == 1 &&
                !kmsConfig.contains("hdmi_mode:1="), "Pi KMS lost boot settings or duplicated a mode override"))
         return false;
-    return check(OpenHDImageCustomizer::apply(boot, settings).succeeded() &&
+    if (!check(OpenHDImageCustomizer::apply(boot, settings).succeeded() &&
                  read("config.txt") == kmsConfig && read("cmdline.txt") == result,
-                 "Repeated Pi KMS customization changed the boot files");
+                 "Repeated Pi KMS customization changed the boot files"))
+        return false;
+    settings.setValue("displayWidth", 1920);
+    settings.setValue("displayHeight", 1080);
+    settings.setValue("displayRefreshHz", 100);
+    settings.setValue("displayForceHotplug", false);
+    return check(OpenHDImageCustomizer::apply(boot, settings).succeeded() &&
+                 read("cmdline.txt").contains("video=HDMI-A-2:1920x1080@100,rotate=90") &&
+                 OpenHDImageCustomizer::buildSettings(settings).value("display_force_hotplug") == QJsonValue(false),
+                 "Pi KMS did not preserve 1080p100 with hotplug disabled");
 }
 
-bool testZero3wGroundHdmiConfiguration()
+bool testRockchipGroundHdmiConfiguration()
 {
     QTemporaryDir directory;
     QSettings settings(directory.filePath("writer.ini"), QSettings::IniFormat);
@@ -358,9 +374,23 @@ bool testZero3wGroundHdmiConfiguration()
     settings.setValue("bootType", "Air");
     settings.setValue("displayForceMode", true);
     const auto air = OpenHDImageCustomizer::buildSettings(settings);
-    return check(automatic.value("display_force_mode") == QJsonValue(false) &&
+    if (!check(automatic.value("display_force_mode") == QJsonValue(false) &&
                  !automatic.contains("display_force_hotplug") && !air.contains("display_force_mode"),
-                 "Zero 3W Automatic or Air leaked manual HDMI settings");
+                 "Zero 3W Automatic or Air leaked manual HDMI settings"))
+        return false;
+    settings.setValue("bootType", "Ground");
+    settings.setValue("displayForceHotplug", true);
+    for (const auto board : {"rock-3a", "rock-3b", "rock-3c", "radxa-cm3", "rock-5a", "rock-5b", "radxa-cm5"}) {
+        settings.setValue("sbc", board);
+        const auto output = OpenHDImageCustomizer::buildSettings(settings);
+        const QString expected = (QString(board) == "rock-5a" || QString(board) == "rock-5b")
+            ? QStringLiteral("HDMI-A-2") : QStringLiteral("HDMI-A-1");
+        if (!check(output.value("display_connector") == expected &&
+                   output.value("display_force_hotplug").toBool(),
+                   "Incorrect HDMI connector or hotplug for a ROCK board"))
+            return false;
+    }
+    return true;
 }
 
 bool testGroundOfflineMapInstall()
@@ -1378,11 +1408,26 @@ bool testFatImageCustomization()
         qToLittleEndian<quint16>(0xffff, boot + sector * 512 + 2);
     }
     if (!writeFile(imagePath, image)) return false;
+    const auto manifest = QJsonDocument::fromJson(R"({"schema_version":1,"partitions":[
+        {"name":"config","filesystem":"vfat","first_lba":8388608,"last_lba":8396799}]})").object();
+    const QByteArray script("uuu_version 1.5.0\r\nFB: flash -raw2sparse config config.img\r\nFB: done\r\n");
+    const QByteArray orqa("FB[-t 30000]: flash -raw2sparse config config.img\n");
+    if (!check(NxpFirmwareLayout::supportsConfigImage(manifest, image.size(), script) &&
+               NxpFirmwareLayout::supportsConfigImage(manifest, image.size(), orqa) &&
+               !NxpFirmwareLayout::supportsConfigImage(manifest, image.size() - 512, script) &&
+               !NxpFirmwareLayout::supportsConfigImage(manifest, image.size(), "# " + script.mid(script.indexOf("FB:"))),
+               "NXP config geometry or script validation failed"))
+        return false;
     QDir staging(temporary.filePath("staged"));
     if (!staging.mkpath("openhd/maps")) return false;
     QSettings settings(temporary.filePath("selected.ini"), QSettings::IniFormat);
     settings.setValue("bootType", "Ground");
-    settings.setValue("sbc", "nxp");
+    settings.setValue("sbc", "nxp-imx8");
+    settings.setValue("displayForceMode", true);
+    settings.setValue("displayForceHotplug", true);
+    settings.setValue("displayWidth", 1280);
+    settings.setValue("displayHeight", 720);
+    settings.setValue("displayRefreshHz", 120);
     const auto customization = OpenHDImageCustomizer::apply(staging.path(), settings);
     const QByteArray payload(130000, 'x');
     if (!writeFile(staging.filePath(QStringLiteral("openhd/maps/m\u00fcnchen.glidemap")), payload)) return false;
@@ -1396,7 +1441,10 @@ bool testFatImageCustomization()
     if (!updated.open(QIODevice::ReadOnly)) return false;
     const auto contents = updated.readAll();
     const QByteArray beforeCancel = contents;
-    if (!check(contents.contains("\"role\": \"ground\""), "Ground settings missing from FAT image") ||
+    if (!check(contents.contains("\"role\": \"ground\"") &&
+               contents.contains("\"display_force_hotplug\": true") &&
+               contents.contains("\"display_refresh_hz\": 120"),
+               "Ground HDMI settings missing from the NXP FAT image") ||
         !check(!FatImageWriter::install(imagePath, staging.path(), &error, [] { return true; }), "Cancelled FAT preparation succeeded")) return false;
     QTemporaryDir invalid;
     const QString invalidPath = invalid.filePath("invalid.img");
@@ -1446,7 +1494,7 @@ int main(int argc, char *argv[])
     failures += testCustomizationInstall() ? 0 : 1;
     failures += testBootSplashPreparation() ? 0 : 1;
     failures += testPiGroundHdmiConfiguration() ? 0 : 1;
-    failures += testZero3wGroundHdmiConfiguration() ? 0 : 1;
+    failures += testRockchipGroundHdmiConfiguration() ? 0 : 1;
     failures += testGroundOfflineMapInstall() ? 0 : 1;
     failures += testInvalidCertificateRejected() ? 0 : 1;
     failures += testStorageSelection() ? 0 : 1;

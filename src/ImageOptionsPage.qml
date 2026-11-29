@@ -59,8 +59,17 @@ Rectangle {
     property int displayConnector: 0
     property bool displayForceHotplug: false
     readonly property bool piHdmiBootSettings: !existingDeviceMode && sbc === "rpi"
-    readonly property bool hdmiHotplugAvailable: piHdmiBootSettings || (!existingDeviceMode && sbc === "zero3w")
+    readonly property bool rockchipHdmiBootSettings: !existingDeviceMode &&
+        ["zero3w", "rock-3a", "rock-3b", "rock-3c", "radxa-cm3", "rock-5a", "rock-5b", "radxa-cm5"].indexOf(sbc) >= 0
+    readonly property bool nxpHdmiSettings: !existingDeviceMode && (sbc === "orqa" || sbc === "nxp-imx8")
+    readonly property bool nxpForcedTimingAvailable:
+        (displayWidth === 1280 && displayHeight === 720 && [50, 60, 120].indexOf(displayRefreshHz) >= 0) ||
+        (displayWidth === 1920 && displayHeight === 1080 && [24, 25, 30, 50, 60, 100].indexOf(displayRefreshHz) >= 0)
+    readonly property bool hdmiHotplugAvailable: piHdmiBootSettings || rockchipHdmiBootSettings || nxpHdmiSettings
+    readonly property bool hdmiHotplugEnabled: hdmiHotplugAvailable && (!nxpHdmiSettings || nxpForcedTimingAvailable)
     readonly property bool piSecondHdmiPort: ["rpi4", "cm4", "rpi5", "rpi400", "rpi500", "cm5"].indexOf(platform) >= 0
+    readonly property bool secondHdmiPortAvailable: (piHdmiBootSettings && piSecondHdmiPort) ||
+        (rockchipHdmiBootSettings && (sbc === "rock-5a" || sbc === "rock-5b"))
     property string mode
     property string hotSpot
     property bool beep: false
@@ -304,24 +313,31 @@ Rectangle {
                                 }
                             }
                             Label {
-                                visible: piHdmiBootSettings && piSecondHdmiPort
+                                visible: secondHdmiPortAvailable
                                 text: qsTr("HDMI port")
                             }
                             ModernComboBox {
                                 objectName: "hdmiConnector"
-                                visible: piHdmiBootSettings && piSecondHdmiPort
+                                visible: secondHdmiPortAvailable
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
-                                model: ["HDMI 0", "HDMI 1"]
+                                model: piHdmiBootSettings ? ["HDMI 0", "HDMI 1"] : ["HDMI-A-1", "HDMI-A-2"]
                                 currentIndex: displayConnector
                                 onActivated: displayConnector = currentIndex
                             }
                             ImCheckBox {
                                 objectName: "forceHdmiOutput"
                                 visible: hdmiHotplugAvailable
+                                enabled: hdmiHotplugEnabled
                                 text: qsTr("Force HDMI output")
-                                checked: displayForceHotplug
+                                checked: enabled && displayForceHotplug
                                 onToggled: displayForceHotplug = checked
+                            }
+                            Label {
+                                visible: nxpHdmiSettings && !nxpForcedTimingAvailable
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                text: qsTr("Force HDMI output is available for 720p at 50, 60, or 120 Hz and 1080p at 24, 25, 30, 50, 60, or 100 Hz.")
                             }
                         }
                     }
@@ -1316,8 +1332,8 @@ Rectangle {
         imageWriter.setSetting("camera2IpCameraPipeline", camera2IpCameraPipeline)
         imageWriter.setSetting("ipCameraBitrate", ipCameraBitrate)
         imageWriter.setSetting("displayForceMode", displayForceMode)
-        imageWriter.setSetting("displayConnector", piHdmiBootSettings && piSecondHdmiPort ? displayConnector : 0)
-        imageWriter.setSetting("displayForceHotplug", hdmiHotplugAvailable && displayForceHotplug)
+        imageWriter.setSetting("displayConnector", secondHdmiPortAvailable ? displayConnector : 0)
+        imageWriter.setSetting("displayForceHotplug", hdmiHotplugEnabled && displayForceHotplug)
         imageWriter.setSetting("displayWidth", displayWidth)
         imageWriter.setSetting("displayHeight", displayHeight)
         imageWriter.setSetting("displayRefreshHz", displayRefreshHz)

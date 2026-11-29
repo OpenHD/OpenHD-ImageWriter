@@ -74,6 +74,24 @@ Item {
             options.displayForceMode = false
             verify(!hotplug.visible)
             options.displayForceMode = true
+            for (var board of ["rock-3a", "rock-3b", "rock-3c", "radxa-cm3", "rock-5a", "rock-5b", "radxa-cm5"]) {
+                options.sbc = board
+                verify(hotplug.visible)
+                var connector = findChild(card, "hdmiConnector")
+                compare(connector.visible, board === "rock-5a" || board === "rock-5b")
+                if (connector.visible) compare(connector.textAt(1), "HDMI-A-2")
+            }
+            for (var nxp of ["orqa", "nxp-imx8"]) {
+                options.sbc = nxp
+                options.displayWidth = 1920
+                options.displayHeight = 1080
+                options.displayRefreshHz = 100
+                verify(hotplug.visible && hotplug.enabled)
+                compare(findChild(card, "displayRefreshHzField").currentText, "100")
+                verify(!findChild(card, "hdmiConnector").visible)
+                options.displayWidth = 1024
+                verify(!hotplug.enabled)
+            }
             options.bootType = "Air"
             verify(!card.visible)
             options.close()
