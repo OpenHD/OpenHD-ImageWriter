@@ -2,7 +2,7 @@ name: OpenHD ImageWriter builds
 
 on:
   push:
-    branches: [dev-release, release]
+    branches: [dev-release, snapshots, master]
     tags: ['v*']
   pull_request:
   workflow_dispatch:

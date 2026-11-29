@@ -14,6 +14,7 @@ PRODUCTVERSION IMAGER_VERSION_CSV
         {
             VALUE "CompanyName",     "OpenHD"
             VALUE "FileDescription", "OpenHD ImageWriter"
+            VALUE "ProductName",     "OpenHD ImageWriter"
             VALUE "FileVersion",     IMAGER_VERSION_STR
             VALUE "ProductVersion",  IMAGER_VERSION_STR
         }
