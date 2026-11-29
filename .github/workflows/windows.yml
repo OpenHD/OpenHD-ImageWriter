@@ -101,14 +101,14 @@ jobs:
         }
 
     - uses: actions/checkout@v7
-    - uses: actions/setup-go@v7
-      with:
-        go-version-file: src/filesystem-resize/go.mod
-        cache-dependency-path: src/filesystem-resize/go.sum
       with:
         repository: ${{ inputs.source-repository }}
         ref: ${{ inputs.source-ref }}
         persist-credentials: false
+    - uses: actions/setup-go@v7
+      with:
+        go-version-file: src/filesystem-resize/go.mod
+        cache-dependency-path: src/filesystem-resize/go.sum
 
     - name: Trust the pinned onboarding certificate on this test runner
       if: inputs.sign && inputs.signing-mode == 'test'
