@@ -171,6 +171,23 @@ void readGeometry(HANDLE handle, DeviceDescriptor &device)
                             std::to_string(adapter.BusMinorVersion);
         device.busVersionNull = false;
     }
+    query.PropertyId = StorageDeviceProperty;
+    alignas(STORAGE_DEVICE_DESCRIPTOR) char descriptorBytes[1024] = {};
+    if (DeviceIoControl(handle, IOCTL_STORAGE_QUERY_PROPERTY, &query, sizeof(query),
+                        descriptorBytes, sizeof(descriptorBytes), &returned, nullptr) &&
+        returned >= sizeof(STORAGE_DEVICE_DESCRIPTOR))
+    {
+        const auto *descriptor = reinterpret_cast<const STORAGE_DEVICE_DESCRIPTOR *>(descriptorBytes);
+        device.hasRemovableMedia = descriptor->RemovableMedia;
+    }
+    if (device.hasRemovableMedia || device.busType == "SD" || device.busType == "MMC")
+    {
+        DWORD mediaChangeCount = 0;
+        if (DeviceIoControl(handle, IOCTL_STORAGE_CHECK_VERIFY2, nullptr, 0,
+                            &mediaChangeCount, sizeof(mediaChangeCount), &returned, nullptr) &&
+            returned == sizeof(mediaChangeCount))
+            device.mediaChangeId = std::to_string(mediaChangeCount);
+    }
     device.isReadOnly = !DeviceIoControl(handle, IOCTL_DISK_IS_WRITABLE,
                                           nullptr, 0, nullptr, 0, &returned, nullptr);
 }
@@ -337,7 +354,8 @@ std::vector<DeviceDescriptor> ListStorageDevices()
         device.isUAS = enumeratorUpper == "UASPSTOR" ||
                        (device.busType == "USB" && enumeratorUpper == "SCSI");
         device.isUASNull = false;
-        device.isCard = device.busType == "SD" || device.busType == "MMC";
+        device.isCard = device.busType == "SD" ||
+                        (device.busType == "MMC" && device.hasRemovableMedia);
         device.isSCSI = !device.isUSB &&
                         (device.busType == "SCSI" || device.busType == "SAS");
         device.isVirtual = device.isVirtual || device.busType == "VIRTUAL" ||

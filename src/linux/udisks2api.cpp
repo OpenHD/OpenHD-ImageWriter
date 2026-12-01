@@ -91,7 +91,7 @@ void UDisks2Api::_unmountDrive(const QString &driveDbusPath)
     }
 }
 
-bool UDisks2Api::formatDrive(const QString &device, bool mountAfterwards)
+bool UDisks2Api::formatDrive(const QString &device, bool mountAfterwards, const QString &label)
 {
     QString devpath = _resolveDevice(device);
     if (devpath.isEmpty())
@@ -136,6 +136,8 @@ bool UDisks2Api::formatDrive(const QString &device, bool mountAfterwards)
          * lives at the same sector in the new partition table as before */
         _unmountDrive(drive);
     }
+    if (!label.isEmpty())
+        formatOptions.insert(QStringLiteral("label"), label);
     qDebug() << "Formatting drive as FAT32";
     QDBusInterface newblockdevice("org.freedesktop.UDisks2", newpartition.value().path(),
                                   "org.freedesktop.UDisks2.Block", QDBusConnection::systemBus());

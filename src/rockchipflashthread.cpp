@@ -508,6 +508,11 @@ void RockchipFlashThread::run()
         return;
     }
 
+    QFile nandEnvironment(QDir(extractedDir).filePath(".env.txt"));
+    const bool picoNand = nandEnvironment.open(QIODevice::ReadOnly) &&
+                          nandEnvironment.readAll().contains("mtdparts=spi-nand0:");
+    nandEnvironment.close();
+
     QSettings settings;
     if (settings.value("useSettings").toBool()) {
         // The transport subsequently verifies the complete customized image,
@@ -529,8 +534,6 @@ void RockchipFlashThread::run()
         }
         int targetIndex = -1;
         enum class ConfigKind { Fat, Disk, Ubi, PicoUbi } kind = ConfigKind::Fat;
-        QFile envFile(QDir(extractedDir).filePath(".env.txt"));
-        const bool picoNand = envFile.open(QIODevice::ReadOnly) && envFile.readAll().contains("mtdparts=spi-nand0:");
         for (int i = 0; i < targets.size(); ++i) {
             const auto name = targets.at(i).name.toLower();
             if (name != "ohd_config" && name != "disk" && name != "image" && name != "ohd" && !(picoNand && name == "rootfs")) continue;
@@ -568,9 +571,7 @@ void RockchipFlashThread::run()
     // Cover the complete NAND UBI partition, including the erased tail. A short
     // userdata image otherwise leaves old UBI journals/provisioning markers
     // behind, which can suppress importing settings into the fresh rootfs.
-    QFile nandEnvironment(QDir(extractedDir).filePath(".env.txt"));
-    if (nandEnvironment.open(QIODevice::ReadOnly) &&
-        nandEnvironment.readAll().contains("mtdparts=spi-nand0:")) {
+    if (picoNand) {
         for (auto &target : targets) {
             for (const auto &partition : partitions) {
                 if (partition.name != target.name) continue;
@@ -859,7 +860,8 @@ void RockchipFlashThread::run()
     // Persistent writes are complete at this point. Notify the UI before the
     // reset command because some Windows Rockusb drivers keep reset I/O
     // pending while the device disconnects and re-enumerates.
-    emit success();
+    emit success(picoNand && selectedDevice.productId == 0x110c &&
+                 !_source.path().endsWith(QStringLiteral(".ohd"), Qt::CaseInsensitive));
 
     QString resetErr;
     transport.resetDevice(&resetErr);

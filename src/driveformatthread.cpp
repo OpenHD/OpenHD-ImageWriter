@@ -6,8 +6,12 @@
 #include "driveformatthread.h"
 #include "diskformatter.h"
 #include "drivelist/drivelist.h"
+#include "drivesafetypolicy.h"
 #include "dependencies/mountutils/src/mountutils.hpp"
+#include <algorithm>
 #include <regex>
+#include <QCryptographicHash>
+#include <QDataStream>
 #include <QDebug>
 #include <QProcess>
 
@@ -20,8 +24,9 @@
 #include <unistd.h>
 #endif
 
-DriveFormatThread::DriveFormatThread(const QByteArray &device, QObject *parent)
-    : QThread(parent), _device(device)
+DriveFormatThread::DriveFormatThread(const QByteArray &device, QObject *parent,
+                                     const QString &recordingCardToken)
+    : QThread(parent), _device(device), _recordingCardToken(recordingCardToken)
 {
 
 }
@@ -31,8 +36,51 @@ DriveFormatThread::~DriveFormatThread()
     wait();
 }
 
+QString DriveFormatThread::recordingCardToken(const Drivelist::DeviceDescriptor &device)
+{
+    // FAT32 needs room for at least 65525 data clusters and its metadata.
+    constexpr quint64 minimumCapacity = 64 * 1024 * 1024;
+    if (device.device.empty() || device.size < minimumCapacity || device.isSystem || device.isVirtual ||
+        device.isReadOnly || device.logicalBlockSize != 512 ||
+        !(device.isCard || (device.isUSB && device.hasRemovableMedia)))
+        return {};
+
+    QStringList mountpoints;
+    for (const auto &mountpoint : device.mountpoints)
+        mountpoints.append(QString::fromStdString(mountpoint));
+    if (DriveSafetyPolicy::hasSystemMountpoint(mountpoints))
+        return {};
+
+    QByteArray identity;
+    QDataStream stream(&identity, QIODevice::WriteOnly);
+    stream << QString::fromStdString(device.device) << QString::fromStdString(device.devicePath)
+           << QString::fromStdString(device.mediaChangeId) << QString::fromStdString(device.description)
+           << quint64(device.size);
+    return QString::fromLatin1(QCryptographicHash::hash(identity, QCryptographicHash::Sha256).toHex());
+}
+
 void DriveFormatThread::run()
 {
+    const bool recording = !_recordingCardToken.isEmpty();
+    const QByteArray label = recording ? QByteArrayLiteral("RECORDINGS") : QByteArrayLiteral("SDCARD");
+    // Match the exact selection against a fresh enumeration before touching the card.
+#ifndef Q_OS_WIN
+    Drivelist::DeviceDescriptor recordingCard;
+    if (recording)
+    {
+        const auto devices = Drivelist::ListStorageDevices();
+        const auto target = std::find_if(devices.cbegin(), devices.cend(), [this](const auto &device) {
+            return QByteArray::fromStdString(device.device) == _device &&
+                   recordingCardToken(device) == _recordingCardToken;
+        });
+        if (target == devices.cend())
+        {
+            emit error(tr("The selected recording card changed or is no longer available. Select it again."));
+            return;
+        }
+        recordingCard = *target;
+    }
+#endif
 #ifdef Q_OS_WIN
     std::regex windriveregex("\\\\\\\\.\\\\PHYSICALDRIVE([0-9]+)", std::regex_constants::icase);
     std::cmatch m;
@@ -59,6 +107,11 @@ void DriveFormatThread::run()
         if (!targetDevice)
         {
             emit error(tr("The selected storage device is no longer available."));
+            return;
+        }
+        if (recording && recordingCardToken(*targetDevice) != _recordingCardToken)
+        {
+            emit error(tr("The selected recording card changed. Select it again."));
             return;
         }
         if (targetDevice->isSystem)
@@ -91,7 +144,7 @@ void DriveFormatThread::run()
 
         DiskFormatter formatter;
         const DiskFormatError formatResult =
-            formatter.formatFat32(QString::fromUtf8(_device), QByteArray("SDCARD"));
+            formatter.formatFat32(QString::fromUtf8(_device), label);
         if (formatResult != DiskFormatError::Success)
         {
             emit error(tr("Error formatting: %1")
@@ -104,9 +157,8 @@ void DriveFormatThread::run()
             emit error(nativeError);
             return;
         }
-        const QString mountpoint = WindowsDiskPreparation::ensureDriveLetter(
-            QString::fromUtf8(_device), 10000, &nativeError);
-        if (mountpoint.isEmpty())
+        if (!recording && WindowsDiskPreparation::ensureDriveLetter(
+                QString::fromUtf8(_device), 10000, &nativeError).isEmpty())
         {
             emit error(tr("Error determining new drive letter: %1").arg(nativeError));
             return;
@@ -120,15 +172,20 @@ void DriveFormatThread::run()
 #elif defined(Q_OS_DARWIN)
     QProcess proc;
     QStringList args;
-    args << "eraseDisk" << "FAT32" << "SDCARD" << "MBRFormat" << _device;
+    args << "eraseDisk" << "FAT32" << QString::fromLatin1(label) << "MBRFormat" << _device;
     proc.start("diskutil", args);
-    proc.waitForFinished();
+    if (!proc.waitForStarted())
+    {
+        emit error(tr("Could not start diskutil: %1").arg(proc.errorString()));
+        return;
+    }
+    proc.waitForFinished(-1);
 
     QByteArray output = proc.readAllStandardError();
     qDebug() << args;
     qDebug() << "diskutil output:" << output;
 
-    if (proc.exitCode())
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode())
     {
         emit error(tr("Error partitioning: %1").arg(QString(output)));
     }
@@ -145,7 +202,7 @@ void DriveFormatThread::run()
 
 #ifndef QT_NO_DBUS
         UDisks2Api udisks2;
-        if (udisks2.formatDrive(_device))
+        if (udisks2.formatDrive(_device, !recording, recording ? QString::fromLatin1(label) : QString()))
         {
             emit success();
         }
@@ -169,13 +226,35 @@ void DriveFormatThread::run()
             "0,0\n"
             "0,0\n"
             "0,0\n";
-    args << "-uS" << _device;
+    if (recording)
+    {
+        partitionTable = "label: dos\n\nstart=8192,type=c\n";
+        args << "--wipe" << "always" << "--wipe-partitions" << "always";
+    }
+    else
+        args << "-uS";
+    args << _device;
     if (isdigit(fatpartition.at(fatpartition.length()-1)))
         fatpartition += "p1";
     else
         fatpartition += "1";
 
-    unmount_disk(_device);
+    if (recording)
+    {
+        for (const auto &mountpoint : recordingCard.mountpoints)
+        {
+            if (QProcess::execute(QStringLiteral("umount"),
+                                  {QStringLiteral("--"), QString::fromStdString(mountpoint)}) != 0)
+            {
+                emit error(tr("Could not unmount the recording card. Close files on the card and try again."));
+                return;
+            }
+        }
+    }
+    else
+    {
+        unmount_disk(_device);
+    }
     proc.setProcessChannelMode(proc.MergedChannels);
     proc.start("sfdisk", args);
     if (!proc.waitForStarted())
@@ -210,6 +289,8 @@ void DriveFormatThread::run()
     }
 
     args.clear();
+    if (recording)
+        args << "-F" << "32" << "-n" << QString::fromLatin1(label);
     args << fatpartition;
     proc.start("mkfs.fat", args);
     if (!proc.waitForStarted())

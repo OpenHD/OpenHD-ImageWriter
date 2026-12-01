@@ -6,6 +6,8 @@
 
 #include "drivelist.h"
 
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -175,13 +177,23 @@ std::vector<DeviceDescriptor> ListStorageDevices()
         device.isUASNull = false;
         device.isSCSI = !device.isUSB && (transport == QStringLiteral("SCSI") ||
                                           subsystems.contains(QStringLiteral("scsi")));
-        device.isCard = transport == QStringLiteral("MMC") ||
-                        path.startsWith(QStringLiteral("/dev/mmcblk"));
+        const bool mmc = transport == QStringLiteral("MMC") ||
+                         path.startsWith(QStringLiteral("/dev/mmcblk"));
+        const QString sysBlock = QStringLiteral("/sys/class/block/%1/").arg(QFileInfo(path).fileName());
+        if (mmc)
+        {
+            QFile mediaType(sysBlock + QStringLiteral("device/type"));
+            device.isCard = mediaType.open(QIODevice::ReadOnly) && mediaType.readAll().trimmed() == "SD";
+        }
         device.isVirtual = subsystems == QStringLiteral("block") ||
                            path.startsWith(QStringLiteral("/dev/mapper/"));
-        device.isRemovable = booleanValue(node.value(QStringLiteral("rm"))) ||
+        device.hasRemovableMedia = booleanValue(node.value(QStringLiteral("rm")));
+        QFile mediaSequence(sysBlock + QStringLiteral("diskseq"));
+        if (mediaSequence.open(QIODevice::ReadOnly))
+            device.mediaChangeId = mediaSequence.readAll().trimmed().toStdString();
+        device.isRemovable = device.hasRemovableMedia ||
                              booleanValue(node.value(QStringLiteral("hotplug"))) ||
-                             device.isUSB || device.isCard;
+                             device.isUSB || mmc;
 
         QStringList labels;
         collectNode(device, node, labels);

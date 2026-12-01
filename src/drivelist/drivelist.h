@@ -22,6 +22,7 @@ struct DeviceDescriptor
     std::string device;
     std::string devicePath;
     bool devicePathNull = true;
+    std::string mediaChangeId;
     std::string parentDevice;
     std::string raw;
     std::string description;
@@ -37,6 +38,7 @@ struct DeviceDescriptor
     bool isVirtual = false;
     bool isRemovable = false;
     bool isCard = false;
+    bool hasRemovableMedia = false;
     bool isSCSI = false;
     bool isUSB = false;
     bool isUAS = false;

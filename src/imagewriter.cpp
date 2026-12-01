@@ -237,6 +237,7 @@ ImageWriter::ImageWriter(QObject *parent)
 
 ImageWriter::~ImageWriter()
 {
+    delete _recordingCardThread;
     cancelPartitionPlan();
     if (_orqaSshProcess)
     {
@@ -423,9 +424,29 @@ QVariantMap ImageWriter::openHdSettingsDevice() const
 
 bool ImageWriter::isWriting() const
 {
-    return (_thread && _thread->isRunning()) ||
+    return _recordingCardThread ||
+           (_thread && _thread->isRunning()) ||
            (_rockchipThread && _rockchipThread->isRunning()) ||
            (_nxpFlashThread && _nxpFlashThread->isRunning());
+}
+
+bool ImageWriter::formatRecordingCard(const QString &device, const QString &selectionToken)
+{
+    if (device.isEmpty() || selectionToken.isEmpty() || _recordingCardThread)
+        return false;
+
+    // Rockchip may still be issuing its reset after the NAND was verified.
+    // The card is a separate device and is revalidated by the formatter.
+    auto *thread = new DriveFormatThread(device.toUtf8(), this, selectionToken);
+    _recordingCardThread = thread;
+    connect(thread, &DriveFormatThread::success, this, &ImageWriter::recordingCardFormatSucceeded);
+    connect(thread, &DriveFormatThread::error, this, &ImageWriter::recordingCardFormatFailed);
+    connect(thread, &QThread::finished, this, [this, thread]() {
+        _recordingCardThread = nullptr;
+        thread->deleteLater();
+    });
+    thread->start(QThread::LowPriority);
+    return true;
 }
 
 /* Returns true if src and dst are set */
@@ -751,10 +772,10 @@ void ImageWriter::startWrite()
         connect(_rockchipThread, &RockchipFlashThread::writeProgress, this, &ImageWriter::writeProgress);
         connect(_rockchipThread, &RockchipFlashThread::preparationStatusUpdate, this, &ImageWriter::preparationStatusUpdate);
         connect(_rockchipThread, &RockchipFlashThread::finalizing, this, &ImageWriter::onFinalizing);
-        connect(_rockchipThread, &RockchipFlashThread::success, this, [this]() {
+        connect(_rockchipThread, &RockchipFlashThread::success, this, [this](bool offerRecordingCard) {
             // Notify the flash page directly as well as legacy consumers that
             // listen to ImageWriter::success through the root QML object.
-            emit rockchipWriteCompleted();
+            emit rockchipWriteCompleted(offerRecordingCard);
             onSuccess();
         });
         connect(_rockchipThread, &RockchipFlashThread::error, this, [this](QVariant msg) {

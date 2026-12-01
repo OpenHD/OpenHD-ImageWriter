@@ -82,7 +82,7 @@ Rectangle {
     readonly property bool selectedImageUsesOrqaBootloader: selectedImageIdentity.indexOf("orqa") >= 0 ||
                                                             selectedImageIdentity.indexOf("nxp") >= 0 ||
                                                             selectedImageIdentity.indexOf("imx8") >= 0
-    readonly property bool operationInProgress: progressBar.visible
+    readonly property bool operationInProgress: progressBar.visible || recordingCardPopup.visible
 
     Connections {
         target: imageWriter
@@ -97,9 +97,18 @@ Rectangle {
             }
             writebutton.enabled = imageWriter.readyToWrite()
         }
-        function onRockchipWriteCompleted() {
+        function onRockchipWriteCompleted(offerRecordingCard) {
             if (!window.completionHandled && progressBar.visible)
-                window.onSuccess()
+                window.onSuccess(offerRecordingCard)
+        }
+        function onRecordingCardFormatSucceeded() {
+            recordingCardPopup.busy = false
+            recordingCardPopup.prepared = true
+        }
+        function onRecordingCardFormatFailed(message) {
+            recordingCardPopup.busy = false
+            recordingCardPopup.failure = message
+            recordingCardChoice.clearSelection()
         }
     }
 
@@ -189,7 +198,7 @@ Rectangle {
         sequence: StandardKey.Quit
         context: Qt.ApplicationShortcut
         onActivated: {
-            if (!progressBar.visible) {
+            if (!progressBar.visible && !recordingCardPopup.busy) {
                 Qt.quit()
             }
         }
@@ -2080,6 +2089,121 @@ Rectangle {
         }
     }
 
+    Popup {
+        id: recordingCardPopup
+        objectName: "recordingCardPopup"
+        property bool busy: false
+        property bool prepared: false
+        property string failure: ""
+        width: Math.min(560, parent.width - 32)
+        x: (parent.width - width) / 2
+        y: (parent.height - height) / 2
+        padding: 20
+        modal: true
+        focus: true
+        closePolicy: Popup.NoAutoClose
+
+        onAboutToShow: recordingCardChoice.clearSelection()
+        onClosed: imageWriter.stopDriveListPolling()
+
+        background: Rectangle {
+            radius: 10
+            color: "#102633"
+            border.color: "#31515f"
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 14
+
+            Label {
+                Layout.fillWidth: true
+                text: recordingCardPopup.prepared ? qsTr("Recording card ready") : qsTr("Luckfox NAND flash complete")
+                color: "#f3f7fa"
+                font.pixelSize: 19
+                font.bold: true
+                wrapMode: Text.Wrap
+            }
+
+            Label {
+                Layout.fillWidth: true
+                text: recordingCardPopup.prepared
+                      ? qsTr("Safely eject the card from your computer. Power off the Luckfox, insert the card, and power it back on. OpenHD will mount the card for recording at startup.")
+                      : recordingCardPopup.busy ? qsTr("Keep the card connected until formatting finishes.")
+                      : qsTr("Insert the microSD card into your computer's card reader and select it below to prepare it for OpenHD recordings.")
+                color: "#dce8ef"
+                wrapMode: Text.Wrap
+            }
+
+            ComboBox {
+                id: recordingCardChoice
+                objectName: "recordingCardChoice"
+                property var selectedCard: null
+                Layout.fillWidth: true
+                visible: !recordingCardPopup.prepared
+                enabled: !recordingCardPopup.busy
+                model: driveListModel.recordingCards
+                textRole: "name"
+                displayText: selectedCard ? selectedCard.name
+                           : count > 0 ? qsTr("Choose an SD card") : qsTr("Waiting for an SD card")
+                onModelChanged: clearSelection()
+                onActivated: function(index) { selectedCard = model[index] }
+
+                function clearSelection() {
+                    selectedCard = null
+                    currentIndex = -1
+                }
+            }
+
+            Label {
+                Layout.fillWidth: true
+                visible: !recordingCardPopup.prepared
+                text: qsTr("Formatting erases all data on the selected card.")
+                color: "#f2d77f"
+                wrapMode: Text.Wrap
+            }
+
+            Label {
+                Layout.fillWidth: true
+                visible: recordingCardPopup.failure.length > 0
+                text: recordingCardPopup.failure
+                textFormat: Text.PlainText
+                color: "#ffb5ad"
+                wrapMode: Text.Wrap
+            }
+
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                spacing: 10
+
+                BusyIndicator {
+                    Layout.preferredWidth: 30
+                    Layout.preferredHeight: 30
+                    visible: running
+                    running: recordingCardPopup.busy
+                }
+
+                ModernActionButton {
+                    text: recordingCardPopup.prepared ? qsTr("Done") : qsTr("Skip")
+                    enabled: !recordingCardPopup.busy
+                    onClicked: recordingCardPopup.close()
+                }
+
+                ModernActionButton {
+                    objectName: "formatRecordingCardButton"
+                    danger: true
+                    text: recordingCardPopup.busy ? qsTr("Formatting…") : qsTr("Erase and format")
+                    visible: !recordingCardPopup.prepared
+                    enabled: !recordingCardPopup.busy && recordingCardChoice.selectedCard !== null
+                    onClicked: {
+                        var card = recordingCardChoice.selectedCard
+                        recordingCardPopup.failure = ""
+                        recordingCardPopup.busy = imageWriter.formatRecordingCard(card.device, card.token)
+                    }
+                }
+            }
+        }
+    }
+
     MsgPopup {
         id: msgpopup
         property bool retryRequiresTarget: false
@@ -2392,7 +2516,7 @@ Rectangle {
         imageWriter.startDriveListPolling()
     }
 
-    function onSuccess() {
+    function onSuccess(offerRecordingCard) {
         if (completionHandled)
             return
 
@@ -2422,6 +2546,16 @@ Rectangle {
             msgpopup.openPopup()
             resetWorkflowAfterSuccess()
             resetWriteButton()
+            return
+        }
+
+        if (offerRecordingCard && !imageWriter.isEmbeddedMode()) {
+            resetWorkflowAfterSuccess()
+            resetWriteButton()
+            recordingCardPopup.failure = ""
+            recordingCardPopup.prepared = false
+            imageWriter.startDriveListPolling()
+            recordingCardPopup.open()
             return
         }
 

@@ -9,12 +9,14 @@
 #include <QAbstractItemModel>
 #include <QMap>
 #include <QHash>
+#include <QVariantList>
 #include "drivelistitem.h"
 #include "drivelistmodelpollthread.h"
 
 class DriveListModel : public QAbstractListModel
 {
     Q_OBJECT
+    Q_PROPERTY(QVariantList recordingCards READ recordingCards NOTIFY recordingCardsChanged)
     Q_PROPERTY(bool showInternalDrives READ showInternalDrives WRITE setShowInternalDrives NOTIFY showInternalDrivesChanged)
 public:
     DriveListModel(QObject *parent = nullptr);
@@ -24,6 +26,7 @@ public:
     void startPolling();
     void stopPolling();
     bool showInternalDrives() const;
+    QVariantList recordingCards() const { return _recordingCards; }
     void setShowInternalDrives(bool show);
 
     enum driveListRoles {
@@ -36,12 +39,14 @@ public slots:
     void processRockchipDeviceList(std::vector<RockchipDeviceDescriptor> l);
 signals:
     void showInternalDrivesChanged();
+    void recordingCardsChanged();
 protected:
     QMap<QString,DriveListItem *> _drivelist;
     QHash<int, QByteArray> _rolenames;
     DriveListModelPollThread _thread;
     std::vector<Drivelist::DeviceDescriptor> _lastDriveList;
     bool _showInternalDrives;
+    QVariantList _recordingCards;
 };
 
 #endif // DRIVELISTMODEL_H

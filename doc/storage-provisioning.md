@@ -26,6 +26,12 @@ Rockchip/NAND continues through the package layout and loader; this code does
 not apply block-device partition resizing to raw NAND or replace bad-block
 management. Those transport paths require their own physical validation.
 
+After a successful Luckfox RV1106-family NAND flash, ImageWriter can prepare an
+optional recording microSD card in the computer's card reader. The user selects
+the card and confirms erasing it, or skips the step. The formatter creates a
+FAT volume labelled `RECORDINGS`. Insert the card before powering on the Luckfox.
+The NAND image's startup script mounts the labelled partition at `/Video`.
+
 ImageBuilder no longer emits resize.txt triggers, including during updates, and
 its shrink helper cannot inject a first-boot resizing rc.local. Legacy SysUtils
 Pi/Rock/X20/x86 startup helpers also have automatic resizing removed. Storage

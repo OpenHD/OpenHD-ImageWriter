@@ -29,7 +29,7 @@ signals:
     void preparationStatusUpdate(QVariant msg);
     void writeProgress(QVariant now, QVariant total);
     void finalizing();
-    void success();
+    void success(bool offerRecordingCard);
     void error(QVariant msg);
 
 protected:

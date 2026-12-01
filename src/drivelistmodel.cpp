@@ -6,6 +6,7 @@
 #include "drivelistmodel.h"
 #include "config.h"
 #include "drivesafetypolicy.h"
+#include "driveformatthread.h"
 #include "drivelist/drivelist.h"
 #include <QSet>
 #include <QDebug>
@@ -79,6 +80,11 @@ void DriveListModel::processDriveList(std::vector<Drivelist::DeviceDescriptor> l
     if (!l.empty() && l.front().device == "__error__" &&
         !l.front().error.empty())
     {
+        if (!_recordingCards.isEmpty())
+        {
+            _recordingCards.clear();
+            emit recordingCardsChanged();
+        }
         qWarning() << "Drive enumeration failed; retaining the previous list:"
                    << QString::fromStdString(l.front().error);
         return;
@@ -88,6 +94,7 @@ void DriveListModel::processDriveList(std::vector<Drivelist::DeviceDescriptor> l
     bool changes = false;
     const bool filterSystemDrives = DRIVELIST_FILTER_SYSTEM_DRIVES && !_showInternalDrives;
     QSet<QString> drivesInNewList;
+    QVariantList recordingCards;
 
     for (auto &i: l)
     {
@@ -115,6 +122,19 @@ void DriveListModel::processDriveList(std::vector<Drivelist::DeviceDescriptor> l
         const SafeDrive safeDrive = DriveSafetyPolicy::evaluate(candidate);
         if (!safeDrive.displayable || (filterSystemDrives && safeDrive.system))
             continue;
+
+        const QString token = DriveFormatThread::recordingCardToken(i);
+        if (!token.isEmpty())
+        {
+            QStringList details{safeDrive.description, tr("%1 GB").arg(i.size / 1000000000.0, 0, 'f', 1)};
+            details.append(mountpoints);
+            details.append(candidate.device);
+            recordingCards.append(QVariantMap{
+                {QStringLiteral("device"), candidate.device},
+                {QStringLiteral("token"), token},
+                {QStringLiteral("name"), details.join(QStringLiteral(" · "))}
+            });
+        }
 
         const QString deviceNamePlusSize = safeDrive.key;
         drivesInNewList.insert(deviceNamePlusSize);
@@ -154,6 +174,11 @@ void DriveListModel::processDriveList(std::vector<Drivelist::DeviceDescriptor> l
 
     if (changes)
         endResetModel();
+    if (_recordingCards != recordingCards)
+    {
+        _recordingCards = recordingCards;
+        emit recordingCardsChanged();
+    }
 }
 
 void DriveListModel::processRockchipDeviceList(std::vector<RockchipDeviceDescriptor> l)

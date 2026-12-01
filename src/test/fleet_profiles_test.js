@@ -55,7 +55,7 @@ assert.strictEqual(context.isRv1106Device({device:'rockusb:board'}),false);
 // Exercise the actual write entry point with a saved Ground profile present.
 const flashQml=fs.readFileSync(require.resolve('../flash.qml'),'utf8');
 const retryFunctions=flashQml.slice(flashQml.indexOf('    function onError(msg)'),
-  flashQml.indexOf('    function onSuccess()'));
+  flashQml.indexOf('    function onSuccess('));
 const retryUi={
   isFlashing: true, reviewingOperation: false, selectingTarget: false,
   optionsPage: {configurationApplied: true}, dstbutton: {},

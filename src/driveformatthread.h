@@ -8,11 +8,15 @@
 
 #include <QThread>
 
+namespace Drivelist { struct DeviceDescriptor; }
+
 class DriveFormatThread : public QThread
 {
     Q_OBJECT
 public:
-    DriveFormatThread(const QByteArray &device, QObject *parent = nullptr);
+    DriveFormatThread(const QByteArray &device, QObject *parent = nullptr,
+                      const QString &recordingCardToken = {});
+    static QString recordingCardToken(const Drivelist::DeviceDescriptor &device);
     virtual ~DriveFormatThread();
     virtual void run();
 
@@ -22,6 +26,7 @@ signals:
 
 protected:
     QByteArray _device;
+    QString _recordingCardToken;
 };
 
 #endif // DRIVEFORMATTHREAD_H

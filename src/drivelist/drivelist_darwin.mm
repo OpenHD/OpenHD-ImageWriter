@@ -114,6 +114,7 @@ DeviceDescriptor descriptorForDisk(const std::string &bsdName, CFDictionaryRef p
     NSArray *scsiProtocols = @[@"SATA", @"SCSI", @"ATA", @"IDE", @"PCI", @"NVMe"];
     device.isSCSI = !device.isUSB && protocol && [scsiProtocols containsObject:protocol];
     device.isReadOnly = ![numberProperty(properties, kDADiskDescriptionMediaWritableKey) boolValue];
+    device.hasRemovableMedia = removable;
     device.isRemovable = removable || ejectable;
     device.isSystem = internal && !device.isRemovable && !device.isCard;
 

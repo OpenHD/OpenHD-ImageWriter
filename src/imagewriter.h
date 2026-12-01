@@ -19,6 +19,7 @@
 #include "writeprogresswatchdog.h"
 
 class QQmlApplicationEngine;
+class DriveFormatThread;
 class DownloadThread;
 class UpdateUploadThread;
 class RockchipFlashThread;
@@ -101,6 +102,7 @@ public:
 
     /* Stop polling the list of available drives */
     Q_INVOKABLE void stopDriveListPolling();
+    Q_INVOKABLE bool formatRecordingCard(const QString &device, const QString &selectionToken);
 
     /* Return list of available drives. Call startDriveListPolling() first */
     DriveListModel *getDriveList();
@@ -206,7 +208,9 @@ signals:
     void verifyProgress(QVariant now, QVariant total);
     void error(QVariant msg);
     void success();
-    void rockchipWriteCompleted();
+    void rockchipWriteCompleted(bool offerRecordingCard);
+    void recordingCardFormatSucceeded();
+    void recordingCardFormatFailed(const QString &message);
     void rpiBootRunningChanged();
     void rpiBootStatus(QVariant msg);
     void rpiBootSuccess();
@@ -275,6 +279,7 @@ protected:
     DownloadThread *_thread;
     UpdateUploadThread *_updateThread;
     RockchipFlashThread *_rockchipThread;
+    DriveFormatThread *_recordingCardThread = nullptr;
     NxpFlashThread *_nxpFlashThread;
     QProcess *_rpiBootProcess;
     QProcess *_orqaSshProcess;
