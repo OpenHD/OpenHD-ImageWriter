@@ -6,6 +6,7 @@
  * Copyright (C) 2026 OpenHD
  */
 
+#include "rockchipdevice.h"
 #include <QThread>
 #include <QUrl>
 #include <QString>
@@ -20,6 +21,9 @@ public:
     virtual ~RockchipFlashThread();
 
     void cancel();
+    static QList<RockchipPartition> previewPartitions(const QString &path,
+                                                      const std::atomic_bool &cancelled,
+                                                      QString *error);
 
 signals:
     void preparationStatusUpdate(QVariant msg);
@@ -36,7 +40,6 @@ private:
     QString _deviceId;
     std::atomic<bool> _cancelled{false};
 
-    bool extractZip(const QString &zipPath, const QString &destDir, QString *errorMsg);
 };
 
 #endif // ROCKCHIPFLASHTHREAD_H

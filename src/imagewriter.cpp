@@ -499,6 +499,30 @@ QVariantMap ImageWriter::createPartitionPlan(const QUrl &source, const QUrl &inp
         result["text"] = tr("Update upload: existing partitions and recordings are preserved.");
         return result;
     }
+    if (destination.startsWith(QStringLiteral("rockusb:")) && input.isLocalFile() &&
+        !source.path().endsWith(QStringLiteral(".img"), Qt::CaseInsensitive)) {
+        QString error;
+        const auto layout = RockchipFlashThread::previewPartitions(input.toLocalFile(), cancelled, &error);
+        if (layout.isEmpty()) {
+            result["ok"] = false;
+            result["text"] = tr("Cannot read the firmware partition layout. %1").arg(error);
+            return result;
+        }
+        QVariantList rows;
+        for (const auto &partition : layout) {
+            const quint64 first = partition.offset;
+            const quint64 size = partition.size;
+            rows.append(QVariantMap{
+                {"name", partition.name},
+                {"startSector", QVariant::fromValue<qulonglong>(first)},
+                {"sizeBytes", QVariant::fromValue<qulonglong>(size * 512)},
+                {"fillsDevice", size == 0}
+            });
+        }
+        result["partitions"] = rows;
+        result["detail"] = tr("Partition sizes are defined by the firmware package.");
+        return result;
+    }
     if (destination.contains(QStringLiteral("rockusb")) || destination.startsWith(QStringLiteral("nxpusb:"))) {
         result["text"] = tr("The firmware package defines the storage layout for this USB bootloader target.");
         return result;

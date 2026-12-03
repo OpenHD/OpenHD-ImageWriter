@@ -1284,6 +1284,42 @@ bool testRockchipFirmwareLayoutDiscovery()
                "Flat firmware root was not selected"))
         return false;
 
+    const QByteArray x21Parameter =
+        "TYPE: GPT\r\nCMDLINE: mtdparts=:0x100@0x5a000(slotconfig),"
+        "0x20000@0x5a100(rootfs_a),0x32000@0x9a100(ohd)\r\n";
+    if (!writeFile(flatPackage.filePath("parameter.txt"), x21Parameter))
+        return check(false, "Could not create X21 firmware metadata fixture");
+    QByteArray parameterData;
+    const auto x21 = readRockchipPartitions(flatPackage.path(), parameterData, &error);
+    if (!check(x21.size() == 3 && x21.last().offset == 0x9a100 && x21.last().size == 0x32000,
+               "X21 partition metadata was parsed incorrectly") ||
+        !check(isRockchipGptParameter(parameterData), "X21 GPT metadata was treated as legacy PARM"))
+        return false;
+
+    constexpr quint32 sectors = 0xffc00;
+    QByteArray primaryGpt, backupGpt;
+    if (!check(makeRockchipGpt(x21, sectors, primaryGpt, backupGpt),
+               "Could not build an X21 GPT for the target NAND size") ||
+        !check(primaryGpt.size() == 34 * 512 && backupGpt.size() == 33 * 512 &&
+               primaryGpt.mid(1024) == backupGpt.left(32 * 512),
+               "X21 primary and backup GPT entry arrays differ"))
+        return false;
+    const auto headerMatches = [](QByteArray header, quint64 lba, quint64 alternate, quint64 entriesLba) {
+        const auto stored = qFromLittleEndian<quint32>(header.constData() + 16);
+        std::memset(header.data() + 16, 0, 4);
+        return header.startsWith("EFI PART") &&
+               qFromLittleEndian<quint64>(header.constData() + 24) == lba &&
+               qFromLittleEndian<quint64>(header.constData() + 32) == alternate &&
+               qFromLittleEndian<quint64>(header.constData() + 72) == entriesLba &&
+               openhd_provisioning::crc32(header.constData(), header.size()) == stored;
+    };
+    if (!check(headerMatches(primaryGpt.mid(512, 92), 1, sectors - 1, 2) &&
+               headerMatches(backupGpt.mid(32 * 512, 92), sectors - 1, 1, sectors - 33),
+               "X21 GPT header LBAs or checksums are incorrect") ||
+        !check(!makeRockchipGpt(x21, 0xa0000, primaryGpt, backupGpt),
+               "An X21 layout beyond the end of NAND was accepted"))
+        return false;
+
     QTemporaryDir incompletePackage;
     writeFile(incompletePackage.filePath("parameter.txt"), "partition table only");
     if (!check(!findRockchipFirmwareDirectory(incompletePackage.path(), detected, &error),

@@ -632,7 +632,7 @@ static WindowsHandle openRockchipPipe(const QString &devicePath, bool read,
 }
 
 static bool readRockchipStatus(const QString &devicePath, quint32 tag, QString *errorMsg,
-                               bool readiness = false)
+                               bool readiness = false, quint32 echoedLength = 0)
 {
     auto pipe = openRockchipPipe(devicePath, true, errorMsg);
     if (!pipe)
@@ -658,7 +658,8 @@ static bool readRockchipStatus(const QString &devicePath, quint32 tag, QString *
             *errorMsg = QStringLiteral("Failed reading CSW status (error %1).").arg(statusError);
         return false;
     }
-    if (!rockchipCommandSucceeded(csw.signature, csw.tag, tag, csw.status, csw.dataResidue, readiness))
+    const quint32 residue = csw.dataResidue == qToBigEndian(echoedLength) ? 0 : csw.dataResidue;
+    if (!rockchipCommandSucceeded(csw.signature, csw.tag, tag, csw.status, residue, readiness))
     {
         if (errorMsg)
             *errorMsg = QStringLiteral("Invalid Rockchip command status (signature %1, tag %2/%3, status %4, residue %5).")
@@ -725,68 +726,6 @@ static QString appleUsbError(const QString &operation, IOReturn result)
 #endif
 
 } // namespace
-
-QList<RockchipPartition> parseParameterTxt(const QByteArray &paramContent)
-{
-    QList<RockchipPartition> partitions;
-    const QString text = QString::fromUtf8(paramContent);
-    const QStringList lines = text.split(QLatin1Char('\n'));
-
-    for (const QString &rawLine : lines)
-    {
-        QString line = rawLine.trimmed();
-        if (line.startsWith(QLatin1Char('#')) || !line.contains(QStringLiteral("mtdparts")))
-            continue;
-
-        // A standard Rockchip line starts with
-        // "CMDLINE: mtdparts=rk29xxnand:".  Use the separator following the
-        // mtdparts device name, not the earlier CMDLINE separator.
-        const int mtdpartsIdx = line.indexOf(QStringLiteral("mtdparts="));
-        int colonIdx = line.indexOf(QLatin1Char(':'), mtdpartsIdx);
-        if (colonIdx == -1)
-            continue;
-
-        QString partsStr = line.mid(colonIdx + 1);
-        const QStringList partTokens = partsStr.split(QLatin1Char(','));
-        for (const QString &token : partTokens)
-        {
-            QString trimmedToken = token.trimmed();
-            int atIdx = trimmedToken.indexOf(QLatin1Char('@'));
-            int openParen = trimmedToken.indexOf(QLatin1Char('('));
-            int closeParen = trimmedToken.indexOf(QLatin1Char(')'));
-            if (atIdx == -1 || openParen == -1 || closeParen == -1 || openParen <= atIdx)
-                continue;
-
-            QString sizeStr = trimmedToken.left(atIdx).trimmed();
-            QString offsetStr = trimmedToken.mid(atIdx + 1, openParen - atIdx - 1).trimmed();
-            QString nameStr = trimmedToken.mid(openParen + 1, closeParen - openParen - 1).trimmed();
-
-            bool ok = false;
-            quint32 offset = offsetStr.startsWith(QStringLiteral("0x"), Qt::CaseInsensitive)
-                    ? offsetStr.toUInt(&ok, 16)
-                    : offsetStr.toUInt(&ok, 10);
-            if (!ok)
-                continue;
-
-            quint32 size = 0;
-            if (sizeStr != QStringLiteral("-"))
-            {
-                size = sizeStr.startsWith(QStringLiteral("0x"), Qt::CaseInsensitive)
-                        ? sizeStr.toUInt(&ok, 16)
-                        : sizeStr.toUInt(&ok, 10);
-                if (!ok)
-                    continue;
-            }
-
-            RockchipPartition part;
-            part.name = nameStr;
-            part.offset = offset;
-            part.size = size;
-            partitions.append(part);
-        }
-    }
-    return partitions;
-}
 
 QByteArray makeParameterBuffer(const QByteArray &paramContent)
 {
@@ -1381,7 +1320,23 @@ bool RockchipTransport::writeLBA(quint32 lba, quint16 sectorCount, const quint8 
 
 bool RockchipTransport::readLBA(quint32 lba, quint16 sectorCount, quint8 *data, QString *errorMsg)
 {
-    if (!isOpen() || !data || !sectorCount)
+    if (!sectorCount)
+        return false;
+    return readCommand(0x14, lba, sectorCount, data, errorMsg);
+}
+
+quint32 RockchipTransport::flashSectorCount(QString *errorMsg)
+{
+    quint8 info[512] = {};
+    if (!readCommand(0x1a, 0, 0, info, errorMsg))
+        return 0;
+    return qFromLittleEndian<quint32>(info);
+}
+
+bool RockchipTransport::readCommand(quint8 opcode, quint32 lba, quint16 sectorCount,
+                                    quint8 *data, QString *errorMsg)
+{
+    if (!isOpen() || !data)
     {
         if (errorMsg) *errorMsg = QStringLiteral("Invalid Rockchip read request.");
         return false;
@@ -1390,8 +1345,11 @@ bool RockchipTransport::readLBA(quint32 lba, quint16 sectorCount, quint8 *data, 
     RockchipCBW cbw;
     cbw.tag = ++_tag;
     cbw.flags = 0x80;
-    cbw.opcode = 0x14; // READ_LBA
-    cbw.transferLength = static_cast<quint32>(sectorCount) * 512;
+    const bool flashInfo = opcode == 0x1a;
+    cbw.opcode = opcode;
+    cbw.length = flashInfo ? 6 : 10;
+    cbw.transferLength = flashInfo ? 11 : static_cast<quint32>(sectorCount) * 512;
+    const quint32 requested = flashInfo ? 512 : cbw.transferLength;
     cbw.address = qToBigEndian(lba);
     cbw.sectorCount = qToBigEndian(sectorCount);
 #ifdef Q_OS_WIN
@@ -1411,7 +1369,7 @@ bool RockchipTransport::readLBA(quint32 lba, quint16 sectorCount, quint8 *data, 
     while (received < cbw.transferLength)
     {
         transferred = 0;
-        if (!ReadFile(pipe.get(), data + received, cbw.transferLength - received,
+        if (!ReadFile(pipe.get(), data + received, requested - received,
                       &transferred, nullptr) || !transferred)
         {
             if (errorMsg) *errorMsg = QStringLiteral("Failed reading Rockchip image data (error %1).")
@@ -1421,14 +1379,16 @@ bool RockchipTransport::readLBA(quint32 lba, quint16 sectorCount, quint8 *data, 
         received += transferred;
     }
     pipe.reset();
-    return readRockchipStatus(_devicePath, _tag, errorMsg);
+    // RV1126B echoes the big-endian FlashInfo request length in the status
+    // residue even after returning the complete response.
+    return readRockchipStatus(_devicePath, _tag, errorMsg, false, flashInfo ? cbw.transferLength : 0);
 #else
     AppleUsbInterface interface = reinterpret_cast<AppleUsbInterface>(_usbInterface);
     IOReturn result = (*interface)->WritePipeTO(interface, _writePipe, &cbw, sizeof(cbw), 5000, 5000);
-    UInt32 size = cbw.transferLength;
+    UInt32 size = requested;
     if (result == kIOReturnSuccess)
         result = (*interface)->ReadPipeTO(interface, _readPipe, data, &size, 30000, 30000);
-    if (result != kIOReturnSuccess || size != cbw.transferLength)
+    if (result != kIOReturnSuccess || size < cbw.transferLength)
     {
         if (errorMsg) *errorMsg = appleUsbError(QStringLiteral("Reading Rockchip image data"), result);
         return false;
@@ -1436,8 +1396,10 @@ bool RockchipTransport::readLBA(quint32 lba, quint16 sectorCount, quint8 *data, 
     RockchipCSW csw = {};
     size = sizeof(csw);
     result = (*interface)->ReadPipeTO(interface, _readPipe, &csw, &size, 30000, 30000);
-    if (result != kIOReturnSuccess || size != sizeof(csw) || csw.signature != 0x53425355 ||
-            csw.tag != _tag || csw.status || csw.dataResidue)
+    const quint32 echoedLength = flashInfo ? qToBigEndian(cbw.transferLength) : 0;
+    const quint32 residue = csw.dataResidue == echoedLength ? 0 : csw.dataResidue;
+    if (result != kIOReturnSuccess || size != sizeof(csw) ||
+        !rockchipCommandSucceeded(csw.signature, csw.tag, _tag, csw.status, residue))
     {
         if (errorMsg) *errorMsg = QStringLiteral("Invalid Rockchip read command status.");
         return false;
@@ -1445,7 +1407,9 @@ bool RockchipTransport::readLBA(quint32 lba, quint16 sectorCount, quint8 *data, 
     return true;
 #endif
 #else
+    Q_UNUSED(opcode);
     Q_UNUSED(lba);
+    Q_UNUSED(sectorCount);
     if (errorMsg) *errorMsg = QStringLiteral("Unsupported.");
     return false;
 #endif

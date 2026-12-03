@@ -48,13 +48,21 @@ QString packageLoaderPath(const QString &firmwareDirectory)
     return {};
 }
 
+int openArchive(struct archive *reader, const QString &path)
+{
+#ifdef Q_OS_WIN
+    return archive_read_open_filename_w(reader, reinterpret_cast<const wchar_t *>(path.utf16()), 65536);
+#else
+    return archive_read_open_filename(reader, QFile::encodeName(path).constData(), 65536);
+#endif
+}
+
 bool isReadableArchive(const QString &path)
 {
     struct archive *reader = archive_read_new();
     archive_read_support_format_all(reader);
     archive_read_support_filter_all(reader);
-    const int openResult = archive_read_open_filename(
-            reader, path.toLocal8Bit().constData(), 65536);
+    const int openResult = openArchive(reader, path);
     struct archive_entry *entry = nullptr;
     const int headerResult = openResult == ARCHIVE_OK
             ? archive_read_next_header(reader, &entry) : openResult;
@@ -78,24 +86,8 @@ QStringList findFirmwareArchives(const QString &rootPath)
     return matches;
 }
 
-} // namespace
-
-RockchipFlashThread::RockchipFlashThread(const QUrl &source, const QString &deviceId, QObject *parent)
-    : QThread(parent), _source(source), _deviceId(deviceId)
-{
-}
-RockchipFlashThread::~RockchipFlashThread()
-{
-    cancel();
-    wait();
-}
-
-void RockchipFlashThread::cancel()
-{
-    _cancelled = true;
-}
-
-bool RockchipFlashThread::extractZip(const QString &zipPath, const QString &destDir, QString *errorMsg)
+bool extractZip(const QString &zipPath, const QString &destDir, QString *errorMsg,
+                const std::atomic_bool &cancelled, bool preview)
 {
     constexpr int MaxEntries = 4096;
     constexpr quint64 MaxExtractedBytes = 64ULL * 1024 * 1024 * 1024;
@@ -103,7 +95,8 @@ bool RockchipFlashThread::extractZip(const QString &zipPath, const QString &dest
     archive_read_support_format_all(a);
     archive_read_support_filter_all(a);
 
-    if (archive_read_open_filename(a, zipPath.toLocal8Bit().constData(), 65536) != ARCHIVE_OK)
+    const int openResult = openArchive(a, zipPath);
+    if (openResult != ARCHIVE_OK)
     {
         if (errorMsg)
             *errorMsg = QString::fromUtf8(archive_error_string(a));
@@ -118,12 +111,12 @@ bool RockchipFlashThread::extractZip(const QString &zipPath, const QString &dest
     int result = ARCHIVE_OK;
     while ((result = archive_read_next_header(a, &entry)) == ARCHIVE_OK)
     {
-        if (_cancelled)
+        if (cancelled)
             break;
 
         if (++entryCount > MaxEntries)
         {
-            if (errorMsg) *errorMsg = tr("Firmware archive contains too many entries.");
+            if (errorMsg) *errorMsg = RockchipFlashThread::tr("Firmware archive contains too many entries.");
             archive_read_close(a);
             archive_read_free(a);
             return false;
@@ -147,7 +140,7 @@ bool RockchipFlashThread::extractZip(const QString &zipPath, const QString &dest
         if ((fileType != AE_IFDIR && fileType != AE_IFREG) ||
             archive_entry_symlink(entry) || archive_entry_hardlink(entry))
         {
-            if (errorMsg) *errorMsg = tr("Firmware archive contains a link or unsupported special file.");
+            if (errorMsg) *errorMsg = RockchipFlashThread::tr("Firmware archive contains a link or unsupported special file.");
             archive_read_close(a);
             archive_read_free(a);
             return false;
@@ -156,7 +149,7 @@ bool RockchipFlashThread::extractZip(const QString &zipPath, const QString &dest
         const QString pathKey = normalizedPath.toLower();
         if (extractedPaths.contains(pathKey))
         {
-            if (errorMsg) *errorMsg = tr("Firmware archive contains duplicate paths.");
+            if (errorMsg) *errorMsg = RockchipFlashThread::tr("Firmware archive contains duplicate paths.");
             archive_read_close(a);
             archive_read_free(a);
             return false;
@@ -169,7 +162,7 @@ bool RockchipFlashThread::extractZip(const QString &zipPath, const QString &dest
         {
             if (!QDir().mkpath(destFilePath))
             {
-                if (errorMsg) *errorMsg = tr("Unable to create a firmware package directory.");
+                if (errorMsg) *errorMsg = RockchipFlashThread::tr("Unable to create a firmware package directory.");
                 archive_read_close(a);
                 archive_read_free(a);
                 return false;
@@ -178,9 +171,18 @@ bool RockchipFlashThread::extractZip(const QString &zipPath, const QString &dest
         }
 
         QFileInfo fi(destFilePath);
+        // A preview reads metadata and the optional nested archive. Small
+        // placeholders let it use the same firmware-directory selection.
+        const bool metadata = fi.fileName() == QStringLiteral("parameter.txt") ||
+                              fi.fileName() == QStringLiteral(".env.txt");
+        const bool nested = fi.fileName().compare(QStringLiteral("firmware.zip"), Qt::CaseInsensitive) == 0;
+        const bool image = fi.suffix().compare(QStringLiteral("img"), Qt::CaseInsensitive) == 0 &&
+                           archive_entry_size(entry) > 0;
+        if (preview && !metadata && !nested && !image)
+            continue;
         if (!QDir().mkpath(fi.path()))
         {
-            if (errorMsg) *errorMsg = tr("Unable to create a firmware package directory.");
+            if (errorMsg) *errorMsg = RockchipFlashThread::tr("Unable to create a firmware package directory.");
             archive_read_close(a);
             archive_read_free(a);
             return false;
@@ -189,8 +191,22 @@ bool RockchipFlashThread::extractZip(const QString &zipPath, const QString &dest
         QFile outFile(destFilePath);
         if (!outFile.open(QIODevice::WriteOnly))
         {
-            if (errorMsg) *errorMsg = tr("Unable to extract %1.").arg(normalizedPath);
+            if (errorMsg) *errorMsg = RockchipFlashThread::tr("Unable to extract %1.").arg(normalizedPath);
             archive_read_close(a);
+            archive_read_free(a);
+            return false;
+        }
+
+        if (preview && !metadata && !nested) {
+            if (!outFile.putChar('\0')) {
+                if (errorMsg) *errorMsg = RockchipFlashThread::tr("Unable to stage firmware preview.");
+                archive_read_free(a);
+                return false;
+            }
+            continue;
+        }
+        if (preview && metadata && archive_entry_size(entry) > 64 * 1024) {
+            if (errorMsg) *errorMsg = RockchipFlashThread::tr("Firmware partition metadata is too large.");
             archive_read_free(a);
             return false;
         }
@@ -199,14 +215,14 @@ bool RockchipFlashThread::extractZip(const QString &zipPath, const QString &dest
         la_ssize_t bytesRead = 0;
         while ((bytesRead = archive_read_data(a, buffer, sizeof(buffer))) > 0)
         {
-            if (_cancelled)
+            if (cancelled)
                 break;
             extractedBytes += static_cast<quint64>(bytesRead);
             if (extractedBytes > MaxExtractedBytes || outFile.write(buffer, bytesRead) != bytesRead)
             {
                 if (errorMsg) *errorMsg = extractedBytes > MaxExtractedBytes
-                        ? tr("Firmware archive is too large.")
-                        : tr("Unable to write extracted firmware data.");
+                        ? RockchipFlashThread::tr("Firmware archive is too large.")
+                        : RockchipFlashThread::tr("Unable to write extracted firmware data.");
                 outFile.close();
                 archive_read_close(a);
                 archive_read_free(a);
@@ -223,7 +239,7 @@ bool RockchipFlashThread::extractZip(const QString &zipPath, const QString &dest
         }
     }
 
-    if (result != ARCHIVE_EOF && !_cancelled)
+    if (result != ARCHIVE_EOF && !cancelled)
     {
         if (errorMsg) *errorMsg = QString::fromUtf8(archive_error_string(a));
         archive_read_close(a);
@@ -232,7 +248,65 @@ bool RockchipFlashThread::extractZip(const QString &zipPath, const QString &dest
     }
     archive_read_close(a);
     archive_read_free(a);
-    return !_cancelled;
+    return !cancelled;
+}
+
+bool openRockchipPackage(const QString &path, const QTemporaryDir &temporary,
+                         const std::atomic_bool &cancelled, bool preview,
+                         QString &firmwareDirectory, QString *error)
+{
+    QString root = temporary.filePath(QStringLiteral("artifact"));
+    if (!temporary.isValid() || !QDir().mkpath(root)) {
+        if (error) *error = RockchipFlashThread::tr("Unable to create the firmware extraction directory.");
+        return false;
+    }
+    if (!extractZip(path, root, error, cancelled, preview))
+        return false;
+
+    const QStringList nested = findFirmwareArchives(root);
+    if (nested.size() > 1) {
+        if (error) *error = RockchipFlashThread::tr("The archive contains more than one firmware.zip.");
+        return false;
+    }
+    if (!nested.isEmpty()) {
+        root = temporary.filePath(QStringLiteral("firmware"));
+        if (!QDir().mkpath(root)) {
+            if (error) *error = RockchipFlashThread::tr("Unable to create the firmware extraction directory.");
+            return false;
+        }
+        if (!extractZip(nested.first(), root, error, cancelled, preview))
+            return false;
+    }
+    return findRockchipFirmwareDirectory(root, firmwareDirectory, error);
+}
+} // namespace
+
+QList<RockchipPartition> RockchipFlashThread::previewPartitions(const QString &path,
+                                                               const std::atomic_bool &cancelled,
+                                                               QString *error)
+{
+    QTemporaryDir temporary;
+    QString firmwareDirectory;
+    if (!openRockchipPackage(path, temporary, cancelled, true, firmwareDirectory, error))
+        return {};
+    QByteArray parameterData;
+    return readRockchipPartitions(firmwareDirectory, parameterData, error);
+}
+
+RockchipFlashThread::RockchipFlashThread(const QUrl &source, const QString &deviceId, QObject *parent)
+    : QThread(parent), _source(source), _deviceId(deviceId)
+{
+}
+
+RockchipFlashThread::~RockchipFlashThread()
+{
+    cancel();
+    wait();
+}
+
+void RockchipFlashThread::cancel()
+{
+    _cancelled = true;
 }
 
 void RockchipFlashThread::run()
@@ -327,51 +401,13 @@ void RockchipFlashThread::run()
 
     if (isFirmwarePackage)
     {
-        const QString outerDirectory = tempDir.filePath(QStringLiteral("artifact"));
-        if (!QDir().mkpath(outerDirectory))
-        {
-            emit error(tr("Unable to create the firmware extraction directory."));
-            return;
-        }
-
-        emit preparationStatusUpdate(tr("Extracting downloaded artifact..."));
-        QString extractErr;
-        if (!extractZip(localPackagePath, outerDirectory, &extractErr))
-        {
-            emit error(tr("Failed to extract firmware archive: %1").arg(extractErr));
-            return;
-        }
-
-        // X21 GitHub artifacts contain build logs and directory trees alongside
-        // the real Rockchip payload. Only firmware.zip is a flashable package.
-        const QStringList firmwareArchives = findFirmwareArchives(outerDirectory);
-        if (firmwareArchives.size() > 1)
-        {
-            emit error(tr("The downloaded artifact contains more than one firmware.zip."));
-            return;
-        }
-
-        QString layoutRoot = outerDirectory;
-        if (firmwareArchives.size() == 1)
-        {
-            emit preparationStatusUpdate(tr("Found firmware.zip; extracting Rockchip partitions..."));
-            layoutRoot = tempDir.filePath(QStringLiteral("firmware"));
-            if (!QDir().mkpath(layoutRoot) ||
-                !extractZip(firmwareArchives.first(), layoutRoot, &extractErr))
-            {
-                emit error(tr("Failed to extract firmware.zip: %1").arg(extractErr));
-                return;
-            }
-        }
-
         QString layoutError;
-        QString firmwareDirectory;
-        if (!findRockchipFirmwareDirectory(layoutRoot, firmwareDirectory, &layoutError))
+        if (!openRockchipPackage(localPackagePath, tempDir, _cancelled, false, extractedDir, &layoutError))
         {
-            emit error(tr("Invalid Rockchip firmware package: %1").arg(layoutError));
+            if (!_cancelled)
+                emit error(tr("Invalid Rockchip firmware package: %1").arg(layoutError));
             return;
         }
-        extractedDir = firmwareDirectory;
 
         if (packageLoaderPath(extractedDir).isEmpty())
         {
@@ -395,40 +431,11 @@ void RockchipFlashThread::run()
     QList<FlashTarget> targets;
     QByteArray parameterData;
     QList<RockchipPartition> partitions;
-
-    // Check for parameter.txt
-    QString paramPath = QDir(extractedDir).filePath(QStringLiteral("parameter.txt"));
-    if (QFileInfo::exists(paramPath))
-    {
-        QFile pf(paramPath);
-        if (pf.open(QIODevice::ReadOnly))
-        {
-            parameterData = pf.readAll();
-            pf.close();
-        }
-    }
-
-    if (!parameterData.isEmpty())
-    {
-        partitions = parseParameterTxt(parameterData);
-        if (partitions.isEmpty())
-        {
-            emit error(tr("The firmware package contains an invalid or empty parameter.txt."));
-            return;
-        }
-    }
-    else if (isFirmwarePackage)
-    {
-        QFile environmentFile(QDir(extractedDir).filePath(QStringLiteral(".env.txt")));
-        if (!environmentFile.open(QIODevice::ReadOnly))
-        {
-            emit error(tr("The firmware package does not contain readable partition metadata."));
-            return;
-        }
-        partitions = parseBlockDeviceParts(environmentFile.readAll());
-        if (partitions.isEmpty())
-        {
-            emit error(tr("The firmware package contains invalid or empty .env.txt partition metadata."));
+    if (isFirmwarePackage) {
+        QString layoutError;
+        partitions = readRockchipPartitions(extractedDir, parameterData, &layoutError);
+        if (partitions.isEmpty()) {
+            emit error(layoutError);
             return;
         }
     }
@@ -687,40 +694,48 @@ void RockchipFlashThread::run()
         return;
     }
 
-    // Calculate total bytes
+    QList<QPair<quint32, QByteArray>> partitionTables;
+    if (selectedDevice.productId == 0x110f && isRockchipGptParameter(parameterData)) {
+        QString detail;
+        const quint32 sectors = transport.flashSectorCount(&detail);
+        QByteArray primary, backup;
+        if (!sectors || !makeRockchipGpt(partitions, sectors, primary, backup)) {
+            emit error(tr("Cannot prepare the X21 partition table for this device. %1").arg(detail));
+            return;
+        }
+        // Keep a valid backup GPT available before publishing the primary copy.
+        partitionTables.append({sectors - quint32(backup.size() / 512), backup});
+        partitionTables.append({0, primary});
+    } else if (!parameterData.isEmpty()) {
+        QByteArray parameter = makeParameterBuffer(parameterData);
+        parameter.append(QByteArray((512 - parameter.size() % 512) % 512, '\0'));
+        partitionTables.append({0x2000, parameter});
+    }
+
     quint64 totalBytes = 0;
-    if (!parameterData.isEmpty())
-    {
-        QByteArray paramBuf = makeParameterBuffer(parameterData);
-        totalBytes += ((paramBuf.size() + 511) / 512) * 512;
-    }
-    for (const auto &t : targets)
-    {
-        totalBytes += ((t.sizeBytes + 511) / 512) * 512;
-    }
+    for (const auto &table : partitionTables)
+        totalBytes += table.second.size();
+    for (const auto &target : targets)
+        totalBytes += ((target.sizeBytes + 511) / 512) * 512;
 
     quint64 totalWritten = 0;
     emit writeProgress(0, totalBytes);
     QElapsedTimer progressUpdateTimer;
     progressUpdateTimer.start();
 
-    // Flash parameter if present
-    if (!parameterData.isEmpty())
-    {
-        emit preparationStatusUpdate(tr("Writing partition table (parameter.txt)..."));
-        QByteArray paramBuf = makeParameterBuffer(parameterData);
-        quint32 paramSectors = (paramBuf.size() + 511) / 512;
-        QByteArray padded(paramSectors * 512, '\0');
-        memcpy(padded.data(), paramBuf.constData(), paramBuf.size());
-
-        QString writeErr;
-        if (!transport.writeLBA(0x2000, paramSectors, reinterpret_cast<const quint8 *>(padded.constData()), &writeErr))
-        {
-            emit error(tr("Failed writing parameter partition: %1").arg(writeErr));
-            transport.close();
+    if (!partitionTables.isEmpty())
+        emit preparationStatusUpdate(tr("Writing partition table..."));
+    for (const auto &table : partitionTables) {
+        if (_cancelled)
+            return;
+        QString writeError;
+        if (!transport.writeLBA(table.first, table.second.size() / 512,
+                               reinterpret_cast<const quint8 *>(table.second.constData()), &writeError)) {
+            emit error(tr("Failed writing partition metadata at sector %1: %2")
+                           .arg(table.first).arg(writeError));
             return;
         }
-        totalWritten += padded.size();
+        totalWritten += table.second.size();
         emit writeProgress(totalWritten, totalBytes);
     }
 
@@ -794,18 +809,15 @@ void RockchipFlashThread::run()
     // A successful bulk write is not proof that eMMC contains the image.
     // Verify every padded sector before reporting success or resetting.
     emit preparationStatusUpdate(tr("Verifying flashed image..."));
-    if (!parameterData.isEmpty())
-    {
-        QByteArray parameter = makeParameterBuffer(parameterData);
-        parameter.append(QByteArray((512 - parameter.size() % 512) % 512, '\0'));
-        QBuffer source(&parameter);
+    for (const auto &table : partitionTables) {
+        QBuffer source;
+        source.setData(table.second);
         source.open(QIODevice::ReadOnly);
         QString verifyError;
-        if (!verifyRockchipImage(source, parameter.size(), 0x2000,
+        if (!verifyRockchipImage(source, table.second.size(), table.first,
                 [&transport](quint32 lba, quint16 count, quint8 *data, QString *message) {
                     return transport.readLBA(lba, count, data, message);
-                }, [this]() { return _cancelled.load(); }, &verifyError))
-        {
+                }, [this]() { return _cancelled.load(); }, &verifyError)) {
             if (!_cancelled)
                 emit error(tr("Failed verifying partition metadata: %1").arg(verifyError));
             return;

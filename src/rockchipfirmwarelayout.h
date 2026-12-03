@@ -25,4 +25,11 @@ QList<RockchipPartition> parseBlockDeviceParts(const QByteArray &environmentCont
 bool padRockchipNandUbiImage(const QString &imagePath, quint64 partitionBytes,
                              QString *errorMessage = nullptr);
 
+QList<RockchipPartition> readRockchipPartitions(const QString &directory,
+                                               QByteArray &parameterData, QString *error);
+
+bool isRockchipGptParameter(const QByteArray &parameterData);
+bool makeRockchipGpt(const QList<RockchipPartition> &partitions, quint32 sectorCount,
+                    QByteArray &primary, QByteArray &backup);
+
 #endif // ROCKCHIPFIRMWARELAYOUT_H

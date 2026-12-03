@@ -337,6 +337,43 @@ Dialog {
                         }
                     }
 
+                    Rectangle {
+                        width: parent.width
+                        height: firmwarePartitions.implicitHeight + 24
+                        visible: dialog.partitions.length > 0 && !dialog.hasLayout
+                        radius: 11
+                        color: "#0e2431"
+                        border.color: dialog.panelBorder
+
+                        ColumnLayout {
+                            id: firmwarePartitions
+                            objectName: "firmwarePartitionList"
+                            x: 16
+                            y: 12
+                            width: parent.width - 32
+
+                            Repeater {
+                                model: dialog.partitions
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: modelData.name
+                                        textFormat: Text.PlainText
+                                        color: "#edf4f8"
+                                    }
+                                    Label {
+                                        text: modelData.fillsDevice ? qsTr("Remaining space") :
+                                              modelData.sizeBytes < 1048576
+                                              ? qsTr("%1 KiB").arg(modelData.sizeBytes / 1024)
+                                              : dialog.sizeText(modelData.sizeBytes)
+                                        color: "#99b5c6"
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Label {
                         objectName: "partitionPlanText"
                         width: parent.width

@@ -54,7 +54,6 @@ QByteArray loadDefaultBootloader(quint16 vendorId, quint16 productId);
 // Validate the chip tag in LDR headers for the supported RV11 families.
 bool rockchipLoaderMatchesDevice(const QByteArray &loader, quint16 vendorId, quint16 productId);
 
-QList<RockchipPartition> parseParameterTxt(const QByteArray &paramContent);
 QByteArray makeParameterBuffer(const QByteArray &paramContent);
 
 bool downloadRockchipBootloader(const QByteArray &bootloaderData, QString *errorMsg = nullptr);
@@ -72,9 +71,12 @@ public:
 
     bool writeLBA(quint32 lba, quint16 sectorCount, const quint8 *data, QString *errorMsg = nullptr);
     bool readLBA(quint32 lba, quint16 sectorCount, quint8 *data, QString *errorMsg = nullptr);
+    quint32 flashSectorCount(QString *errorMsg = nullptr);
     bool resetDevice(QString *errorMsg = nullptr);
 
 private:
+    bool readCommand(quint8 opcode, quint32 lba, quint16 sectorCount, quint8 *data,
+                     QString *errorMsg);
 #ifdef Q_OS_WIN
     QString _devicePath;
 #elif defined(Q_OS_MACOS)
