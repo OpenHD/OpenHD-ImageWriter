@@ -387,7 +387,10 @@ struct PartitionImageReader::Input
             return n;
         }
 #endif
-        if (reply && (cursor >= NetworkDecodedBudget || elapsed.elapsed() >= NetworkDeadlineMs)) {
+        // A raw range seek can reach distant metadata without decoding or
+        // downloading the intervening bytes. readNetwork() limits the transfer.
+        if (reply && (((compressed || !networkSize) && cursor >= NetworkDecodedBudget) ||
+                      elapsed.elapsed() >= NetworkDeadlineMs)) {
             unavailable = true;
             return -1;
         }
@@ -510,6 +513,14 @@ FileError PartitionImageReader::seek(quint64 offset)
 #endif
     if (!input->compressed && input->file.isOpen()) {
         if (!input->file.seek(qint64(offset)))
+            return FileError::IoError;
+        input->cursor = offset;
+        return FileError::Success;
+    }
+    if (!input->compressed && input->networkSize > 0) {
+        if (offset > input->imageBytes || offset > quint64(input->networkSize))
+            return FileError::IoError;
+        if (Input::seekSource(nullptr, input.get(), qint64(offset), SEEK_SET) < 0)
             return FileError::IoError;
         input->cursor = offset;
         return FileError::Success;
