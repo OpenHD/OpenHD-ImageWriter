@@ -66,6 +66,14 @@ for (const page of ['ImageOptionsPage.qml', 'configure.qml']) {
     assert.strictEqual(context.cameraResolution, map.cameraResolution.defaultByCameraValue['32']);
 
     const zero3w = map.camera.sbcGroups.find(group => group.sbc.includes('zero3w'));
+    const usb = zero3w.vendors.find(vendor => vendor.id === 'usb-camera');
+    group.selectedVendor = usb;
+    context.camera = '';
+    context.cameraResolution = '';
+    context.rebuildCameraOptions();
+    assert.strictEqual(context.camera, 'USB');
+    assert.strictEqual(context.cameraOptionsModel.get(0).value, '10');
+    assert.strictEqual(map.camera.secondaryOptions.find(option => option.id === 'USB').valueWritten, '10');
     group.selectedVendor = zero3w.vendors[0];
     const modes = new Map([
         ['OV5647', false], ['IMX519', true], ['IMX708', true], ['IMX415', false], ['IMX477', true],
