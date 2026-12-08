@@ -1403,6 +1403,24 @@ bool testInitialConfigurationSnapshot()
       check(file.value("parameter_defaults").toObject().value("components").toObject().value("100").toObject().value("AIR_RECORDING_E").toInt()==2,"Snapshot lost initial defaults");
 }
 
+bool testPicoCameraSettings()
+{
+    QTemporaryDir directory;
+    QSettings settings(directory.filePath("pico.ini"), QSettings::IniFormat);
+    settings.setValue("bootType", "Air");
+    settings.setValue("sbc", "rockchip-rv");
+    settings.setValue("camera", "SC3336");
+    settings.setValue("cameraResolution", "1280x720@30");
+    const auto selected = OpenHDImageCustomizer::buildSettings(settings);
+    settings.remove("camera");
+    const auto automatic = OpenHDImageCustomizer::buildSettings(settings);
+    return check(selected.value("camera").toString() == "153" &&
+                     selected.value("camera_resolution_fps").toString() == "1280x720@30",
+                 "Pico SC3336 selection was not written") &&
+           check(!automatic.contains("camera") && !automatic.contains("camera_resolution_fps"),
+                 "Pico automatic camera detection received a manual setting");
+}
+
 bool testPicoEthernetOnlySettings()
 {
     QTemporaryDir directory;
@@ -1522,6 +1540,7 @@ int main(int argc, char *argv[])
     failures += testFatImageCustomization() ? 0 : 1;
     failures += testInitialConfigurationSnapshot() ? 0 : 1;
     failures += testPicoEthernetOnlySettings() ? 0 : 1;
+    failures += testPicoCameraSettings() ? 0 : 1;
     failures += testGroundSettingsAndCameraMapping() ? 0 : 1;
     failures += testZero3wImx708Provisioning() ? 0 : 1;
     failures += testZero3wImx519Provisioning() ? 0 : 1;

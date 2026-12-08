@@ -65,6 +65,21 @@ for (const page of ['ImageOptionsPage.qml', 'configure.qml']) {
     context.rebuildCameraOptions();
     assert.strictEqual(context.cameraResolution, map.cameraResolution.defaultByCameraValue['32']);
 
+    const pico = map.camera.sbcGroups.find(group => group.sbc.includes('rockchip-rv'));
+    group.selectedVendor = pico.vendors.find(vendor => vendor.id === 'integrated');
+    context.camera = 'SC3336';
+    context.cameraResolution = '1280x720@60';
+    context.rebuildCameraOptions();
+    assert.strictEqual(context.camera, 'SC3336');
+    assert.strictEqual(context.cameraOptionsModel.get(context.cameraSelector.currentIndex).value, '153');
+    assert.strictEqual(context.cameraResolution, '1280x720@30');
+    assert.deepStrictEqual(Array.from({length: context.cameraResolutionOptionsModel.count},
+        (_, idx) => context.cameraResolutionOptionsModel.get(idx).value),
+        ['1920x1080@30', '1280x720@30']);
+    context.camera = 'MIS5001';
+    context.rebuildCameraOptions();
+    assert.strictEqual(context.cameraOptionsModel.get(context.cameraSelector.currentIndex).value, '140');
+
     const zero3w = map.camera.sbcGroups.find(group => group.sbc.includes('zero3w'));
     const usb = zero3w.vendors.find(vendor => vendor.id === 'usb-camera');
     group.selectedVendor = usb;
@@ -123,7 +138,7 @@ for (const page of ['ImageOptionsPage.qml', 'configure.qml']) {
         assert.strictEqual(context.cameraResolution, '1280x720@30');
     }
 }
-assert.strictEqual(map.camera.firmwareDefaults['luckfox-pico'].resolution, '1280x720@60');
+assert.strictEqual(map.camera.firmwareDefaults['luckfox-pico'].autoDetect, true);
 assert.strictEqual(map.cameraResolution.defaultByCameraValue['64'], '1920x1080@30');
 assert(!map.initialFields.some(field => field.id === 'STREAMING_E'));
 console.log('Camera defaults and restored selections passed for both QML screens');
