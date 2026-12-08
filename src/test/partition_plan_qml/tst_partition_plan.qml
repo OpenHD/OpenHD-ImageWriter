@@ -35,7 +35,9 @@ Item {
             verify(plan.prepareRecordingCard)
             mouseClick(setup)
             verify(!plan.prepareRecordingCard)
-            verify(findChild(plan, "eraseAndWrite").enabled)
+            mouseClick(findChild(plan, "eraseAndWrite"))
+            compare(confirmed.count, 1)
+            verify(!plan.prepareRecordingCard)
         }
         function test_plan_is_reviewed_before_confirmation() {
             plan.plan = ({ok: true, text: "Partition 1 - OPENHD: 64 MiB; kept from image\n\nCreate partition 5 - RECORDINGS (FAT32): 55.28 GiB"})

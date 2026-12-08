@@ -9,7 +9,7 @@ Dialog {
     property string sourceName: ""
     property string targetName: ""
     property bool automaticPartitioning: true
-    readonly property bool prepareRecordingCard: !recordingCardSetup.visible || recordingCardSetup.checked
+    readonly property bool prepareRecordingCard: plan.recordingCardSupported !== true || recordingCardSetup.checked
     readonly property bool narrow: width < 720
     readonly property bool canErase: !plan.loading && plan.ok === true
     readonly property var partitions: plan.partitions || []
