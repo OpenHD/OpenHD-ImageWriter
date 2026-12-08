@@ -15,7 +15,7 @@ class DriveFormatThread : public QThread
     Q_OBJECT
 public:
     DriveFormatThread(const QByteArray &device, QObject *parent = nullptr,
-                      const QString &recordingCardToken = {});
+                      const QString &recordingCardToken = {}, quint64 recordingBytes = 0);
     static QString recordingCardToken(const Drivelist::DeviceDescriptor &device);
     virtual ~DriveFormatThread();
     virtual void run();
@@ -27,6 +27,7 @@ signals:
 protected:
     QByteArray _device;
     QString _recordingCardToken;
+    quint64 _recordingBytes;
 };
 
 #endif // DRIVEFORMATTHREAD_H

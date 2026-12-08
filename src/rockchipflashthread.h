@@ -23,7 +23,7 @@ public:
     void cancel();
     static QList<RockchipPartition> previewPartitions(const QString &path,
                                                       const std::atomic_bool &cancelled,
-                                                      QString *error);
+                                                      QString *error, bool *picoNand = nullptr);
 
 signals:
     void preparationStatusUpdate(QVariant msg);

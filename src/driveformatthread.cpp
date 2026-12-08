@@ -25,8 +25,9 @@
 #endif
 
 DriveFormatThread::DriveFormatThread(const QByteArray &device, QObject *parent,
-                                     const QString &recordingCardToken)
-    : QThread(parent), _device(device), _recordingCardToken(recordingCardToken)
+                                     const QString &recordingCardToken, quint64 recordingBytes)
+    : QThread(parent), _device(device), _recordingCardToken(recordingCardToken),
+      _recordingBytes(recordingBytes)
 {
 
 }
@@ -63,6 +64,13 @@ void DriveFormatThread::run()
 {
     const bool recording = !_recordingCardToken.isEmpty();
     const QByteArray label = recording ? QByteArrayLiteral("RECORDINGS") : QByteArrayLiteral("SDCARD");
+    const auto sizeFits = [this](quint64 size) {
+        constexpr quint64 mib = 1024 * 1024;
+        return !_recordingBytes ||
+            (size >= 68 * mib && _recordingBytes >= 64 * mib &&
+             _recordingBytes % mib == 0 &&
+             _recordingBytes <= qMin<quint64>(size, 2ULL * 1024 * 1024 * mib - 512) - 4 * mib);
+    };
     // Match the exact selection against a fresh enumeration before touching the card.
 #ifndef Q_OS_WIN
     Drivelist::DeviceDescriptor recordingCard;
@@ -79,6 +87,10 @@ void DriveFormatThread::run()
             return;
         }
         recordingCard = *target;
+        if (!sizeFits(recordingCard.size)) {
+            emit error(tr("The recording partition size does not fit the selected card."));
+            return;
+        }
     }
 #endif
 #ifdef Q_OS_WIN
@@ -120,6 +132,10 @@ void DriveFormatThread::run()
             return;
         }
 
+        if (recording && !sizeFits(targetDevice->size)) {
+            emit error(tr("The recording partition size does not fit the selected card."));
+            return;
+        }
         WindowsDiskPreparation::LockedVolumes lockedVolumes;
         QString nativeError;
         if (!lockedVolumes.lockAndDismount(QString::fromUtf8(_device),
@@ -144,7 +160,7 @@ void DriveFormatThread::run()
 
         DiskFormatter formatter;
         const DiskFormatError formatResult =
-            formatter.formatFat32(QString::fromUtf8(_device), label);
+            formatter.formatFat32(QString::fromUtf8(_device), label, _recordingBytes);
         if (formatResult != DiskFormatError::Success)
         {
             emit error(tr("Error formatting: %1")
@@ -172,7 +188,13 @@ void DriveFormatThread::run()
 #elif defined(Q_OS_DARWIN)
     QProcess proc;
     QStringList args;
-    args << "eraseDisk" << "FAT32" << QString::fromLatin1(label) << "MBRFormat" << _device;
+    if (recording && _recordingBytes) {
+        args << "partitionDisk" << _device << "2" << "MBRFormat"
+             << "FAT32" << QString::fromLatin1(label) << (QString::number(_recordingBytes) + "B")
+             << "Free Space" << "Unused" << "R";
+    } else {
+        args << "eraseDisk" << "FAT32" << QString::fromLatin1(label) << "MBRFormat" << _device;
+    }
     proc.start("diskutil", args);
     if (!proc.waitForStarted())
     {
@@ -202,7 +224,8 @@ void DriveFormatThread::run()
 
 #ifndef QT_NO_DBUS
         UDisks2Api udisks2;
-        if (udisks2.formatDrive(_device, !recording, recording ? QString::fromLatin1(label) : QString()))
+        if (udisks2.formatDrive(_device, !recording, recording ? QString::fromLatin1(label) : QString(),
+                                _recordingBytes))
         {
             emit success();
         }
@@ -228,7 +251,9 @@ void DriveFormatThread::run()
             "0,0\n";
     if (recording)
     {
-        partitionTable = "label: dos\n\nstart=8192,type=c\n";
+        partitionTable = "label: dos\n\nstart=8192";
+        if (_recordingBytes) partitionTable += ",size=" + QByteArray::number(_recordingBytes / 512);
+        partitionTable += ",type=c\n";
         args << "--wipe" << "always" << "--wipe-partitions" << "always";
     }
     else

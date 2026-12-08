@@ -27,7 +27,8 @@ class DiskFormatter final
 {
 public:
     DiskFormatError formatFat32(const QString &devicePath,
-                                const QByteArray &volumeLabel = QByteArray("SDCARD"));
+                                const QByteArray &volumeLabel = QByteArray("SDCARD"),
+                                quint64 partitionBytes = 0);
     static QString errorMessage(DiskFormatError error);
     // Full-flash only. Recognizes OPENHD/RECORDINGS FAT volumes; never scans
     // host disks or formats a boot/config partition. Publishes changes in the

@@ -430,14 +430,15 @@ bool ImageWriter::isWriting() const
            (_nxpFlashThread && _nxpFlashThread->isRunning());
 }
 
-bool ImageWriter::formatRecordingCard(const QString &device, const QString &selectionToken)
+bool ImageWriter::formatRecordingCard(const QString &device, const QString &selectionToken,
+                                      quint64 partitionBytes)
 {
     if (device.isEmpty() || selectionToken.isEmpty() || _recordingCardThread)
         return false;
 
     // Rockchip may still be issuing its reset after the NAND was verified.
     // The card is a separate device and is revalidated by the formatter.
-    auto *thread = new DriveFormatThread(device.toUtf8(), this, selectionToken);
+    auto *thread = new DriveFormatThread(device.toUtf8(), this, selectionToken, partitionBytes);
     _recordingCardThread = thread;
     connect(thread, &DriveFormatThread::success, this, &ImageWriter::recordingCardFormatSucceeded);
     connect(thread, &DriveFormatThread::error, this, &ImageWriter::recordingCardFormatFailed);
@@ -523,16 +524,21 @@ QVariantMap ImageWriter::createPartitionPlan(const QUrl &source, const QUrl &inp
     if (destination.startsWith(QStringLiteral("rockusb:")) && input.isLocalFile() &&
         !source.path().endsWith(QStringLiteral(".img"), Qt::CaseInsensitive)) {
         QString error;
-        const auto layout = RockchipFlashThread::previewPartitions(input.toLocalFile(), cancelled, &error);
+        bool picoNand = false;
+        const auto layout = RockchipFlashThread::previewPartitions(input.toLocalFile(), cancelled, &error, &picoNand);
         if (layout.isEmpty()) {
             result["ok"] = false;
             result["text"] = tr("Cannot read the firmware partition layout. %1").arg(error);
             return result;
         }
         QVariantList rows;
+        quint64 footprint = 0;
+        bool openEnded = false;
         for (const auto &partition : layout) {
             const quint64 first = partition.offset;
             const quint64 size = partition.size;
+            footprint = qMax(footprint, (first + size) * 512);
+            openEnded |= size == 0;
             rows.append(QVariantMap{
                 {"name", partition.name},
                 {"startSector", QVariant::fromValue<qulonglong>(first)},
@@ -541,7 +547,13 @@ QVariantMap ImageWriter::createPartitionPlan(const QUrl &source, const QUrl &inp
             });
         }
         result["partitions"] = rows;
-        result["detail"] = tr("Partition sizes are defined by the firmware package.");
+        result["diskBytes"] = QVariant::fromValue<qulonglong>(
+            capacity >= footprint ? capacity : (openEnded ? 0 : footprint));
+        result["firmwareFootprintOnly"] = capacity < footprint && !openEnded;
+        result["recordingCardSupported"] = picoNand;
+        result["detail"] = picoNand
+            ? tr("NAND partitions follow the firmware package. Recording storage uses a separate microSD card.")
+            : tr("Partition sizes are defined by the firmware package.");
         return result;
     }
     if (destination.contains(QStringLiteral("rockusb")) || destination.startsWith(QStringLiteral("nxpusb:"))) {

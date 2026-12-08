@@ -102,7 +102,7 @@ public:
 
     /* Stop polling the list of available drives */
     Q_INVOKABLE void stopDriveListPolling();
-    Q_INVOKABLE bool formatRecordingCard(const QString &device, const QString &selectionToken);
+    Q_INVOKABLE bool formatRecordingCard(const QString &device, const QString &selectionToken, quint64 partitionBytes);
 
     /* Return list of available drives. Call startDriveListPolling() first */
     DriveListModel *getDriveList();

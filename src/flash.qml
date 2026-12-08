@@ -151,7 +151,7 @@ Rectangle {
             // while the board disconnects and re-enumerates.
             if (!window.completionHandled && progressBar.visible &&
                     imageWriter.dst().indexOf("rockusb:") === 0)
-                window.onSuccess()
+                window.onSuccess(verifiedPicoNandPlan)
         }
     }
 
@@ -1583,7 +1583,12 @@ Rectangle {
         imageWriter.stopDriveListPolling()
     }
 
-    function acceptPartitionReview(recordingsSizeBytes, systemSizeBytes, configSizeBytes) {
+    property bool setupRecordingCardAfterFlash: true
+    property bool verifiedPicoNandPlan: false
+
+    function acceptPartitionReview(recordingsSizeBytes, systemSizeBytes, configSizeBytes, prepareRecordingCard, picoNand) {
+        verifiedPicoNandPlan = !!picoNand
+        setupRecordingCardAfterFlash = prepareRecordingCard !== false
         reviewingOperation = false
         imageWriter.setRecordingsSizeBytes(recordingsSizeBytes)
         imageWriter.setImagePartitionSizes(systemSizeBytes || 0, configSizeBytes || 0)
@@ -2094,6 +2099,12 @@ Rectangle {
         objectName: "recordingCardPopup"
         property bool busy: false
         property bool prepared: false
+        readonly property double cardBytes: recordingCardChoice.selectedCard
+                                             ? Number(recordingCardChoice.selectedCard.sizeBytes) : 0
+        readonly property int maximumMiB: Math.max(0, Math.floor(
+            (Math.min(cardBytes, 2199023255040) - 4194304) / 1048576))
+        property int partitionMiB: maximumMiB
+        onMaximumMiBChanged: partitionMiB = maximumMiB
         property string failure: ""
         width: Math.min(560, parent.width - 32)
         x: (parent.width - width) / 2
@@ -2146,12 +2157,72 @@ Rectangle {
                 displayText: selectedCard ? selectedCard.name
                            : count > 0 ? qsTr("Choose an SD card") : qsTr("Waiting for an SD card")
                 onModelChanged: clearSelection()
-                onActivated: function(index) { selectedCard = model[index] }
+                onActivated: function(index) {
+                    selectedCard = model[index]
+                    recordingCardPopup.partitionMiB = recordingCardPopup.maximumMiB
+                }
 
                 function clearSelection() {
                     selectedCard = null
                     currentIndex = -1
                 }
+            }
+
+            PartitionSizeCard {
+                Layout.fillWidth: true
+                visible: !recordingCardPopup.prepared && recordingCardPopup.maximumMiB >= 64
+                title: qsTr("Recordings · FAT32")
+                sizeText: qsTr("%1 MiB").arg(recordingCardPopup.partitionMiB)
+                editable: true
+                controls: RowLayout {
+                  Layout.fillWidth: true
+                  Slider {
+                    objectName: "recordingCardSizeSlider"
+                    Layout.fillWidth: true
+                    enabled: !recordingCardPopup.busy
+                    from: 64
+                    to: Math.max(64, recordingCardPopup.maximumMiB)
+                    value: recordingCardPopup.partitionMiB
+                    stepSize: 1
+                    onMoved: recordingCardPopup.partitionMiB = Math.round(value)
+                    Accessible.name: qsTr("Recording card partition size")
+                }
+                SpinBox {
+                    objectName: "recordingCardSizeInput"
+                    editable: true
+                    enabled: !recordingCardPopup.busy
+                    from: 64
+                    to: Math.max(64, recordingCardPopup.maximumMiB)
+                    value: recordingCardPopup.partitionMiB
+                    onValueModified: recordingCardPopup.partitionMiB = value
+                    Accessible.name: qsTr("Recording card partition size in MiB")
+                  }
+                }
+            }
+
+            Rectangle {
+                objectName: "recordingCardPartitionBar"
+                Layout.fillWidth: true
+                Layout.preferredHeight: 16
+                visible: !recordingCardPopup.prepared && recordingCardPopup.maximumMiB >= 64
+                radius: 5
+                color: "#29485a"
+                Rectangle {
+                    anchors.left: parent.left
+                    height: parent.height
+                    width: parent.width * recordingCardPopup.partitionMiB /
+                           Math.max(1, recordingCardPopup.maximumMiB)
+                    radius: parent.radius
+                    color: "#0f9fbd"
+                }
+            }
+
+            Label {
+                Layout.fillWidth: true
+                visible: !recordingCardPopup.prepared && recordingCardPopup.maximumMiB >= 64
+                text: qsTr("%1 MiB unallocated after formatting").arg(
+                    Math.max(0, recordingCardPopup.maximumMiB - recordingCardPopup.partitionMiB))
+                color: "#dce8ef"
             }
 
             Label {
@@ -2193,11 +2264,13 @@ Rectangle {
                     danger: true
                     text: recordingCardPopup.busy ? qsTr("Formattingâ€¦") : qsTr("Erase and format")
                     visible: !recordingCardPopup.prepared
-                    enabled: !recordingCardPopup.busy && recordingCardChoice.selectedCard !== null
+                    enabled: !recordingCardPopup.busy && recordingCardChoice.selectedCard !== null &&
+                             recordingCardPopup.maximumMiB >= 64
                     onClicked: {
                         var card = recordingCardChoice.selectedCard
                         recordingCardPopup.failure = ""
-                        recordingCardPopup.busy = imageWriter.formatRecordingCard(card.device, card.token)
+                        recordingCardPopup.busy = imageWriter.formatRecordingCard(
+                            card.device, card.token, recordingCardPopup.partitionMiB * 1048576)
                     }
                 }
             }
@@ -2549,7 +2622,7 @@ Rectangle {
             return
         }
 
-        if (offerRecordingCard && !imageWriter.isEmbeddedMode()) {
+        if (offerRecordingCard && setupRecordingCardAfterFlash && !imageWriter.isEmbeddedMode()) {
             resetWorkflowAfterSuccess()
             resetWriteButton()
             recordingCardPopup.failure = ""

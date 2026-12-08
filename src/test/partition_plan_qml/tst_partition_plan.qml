@@ -16,6 +16,27 @@ Item {
         name: "PartitionPlan"
         when: windowShown
         function cleanup() { plan.close(); confirmed.clear() }
+        function test_pico_nand_layout_and_recording_card_choice() {
+            var mib = 1024 * 1024
+            plan.plan = ({ok: true, diskBytes: 120 * mib,
+                firmwareFootprintOnly: true, recordingCardSupported: true,
+                partitions: [{name: "env", sizeBytes: mib / 4},
+                             {name: "idblock", sizeBytes: mib / 4},
+                             {name: "uboot", sizeBytes: mib / 2},
+                             {name: "boot", sizeBytes: 8 * mib},
+                             {name: "oem", sizeBytes: 24 * mib},
+                             {name: "userdata", sizeBytes: 8 * mib},
+                             {name: "rootfs", sizeBytes: 79 * mib}]})
+            plan.openPopup()
+            tryCompare(plan, "opened", true)
+            verify(findChild(plan, "partitionBar").visible)
+            var setup = findChild(plan, "recordingCardSetup")
+            verify(setup.visible)
+            verify(plan.prepareRecordingCard)
+            mouseClick(setup)
+            verify(!plan.prepareRecordingCard)
+            verify(findChild(plan, "eraseAndWrite").enabled)
+        }
         function test_plan_is_reviewed_before_confirmation() {
             plan.plan = ({ok: true, text: "Partition 1 - OPENHD: 64 MiB; kept from image\n\nCreate partition 5 - RECORDINGS (FAT32): 55.28 GiB"})
             plan.openPopup()

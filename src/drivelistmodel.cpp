@@ -132,6 +132,7 @@ void DriveListModel::processDriveList(std::vector<Drivelist::DeviceDescriptor> l
             recordingCards.append(QVariantMap{
                 {QStringLiteral("device"), candidate.device},
                 {QStringLiteral("token"), token},
+                {QStringLiteral("sizeBytes"), QVariant::fromValue<qulonglong>(i.size)},
                 {QStringLiteral("name"), details.join(QStringLiteral(" · "))}
             });
         }

@@ -726,6 +726,34 @@ bool testDriveSafetyPolicy()
     return check(!drive.displayable, "Non-removable virtual disk was exposed as a target");
 }
 
+bool testSizedRecordingCard()
+{
+    constexpr quint64 mib = 1024 * 1024;
+    QTemporaryDir directory;
+    const QString path = directory.filePath(QStringLiteral("recording-card.img"));
+    QFile image(path);
+    if (!check(image.open(QIODevice::ReadWrite) && image.resize(256 * mib),
+               "Could not create recording-card fixture"))
+        return false;
+    image.close();
+
+    DiskFormatter formatter;
+    if (!check(formatter.formatFat32(path, "RECORDINGS", 96 * mib) == DiskFormatError::Success,
+               "Could not format the chosen recording extent") ||
+        !check(formatter.formatFat32(path, "RECORDINGS", 256 * mib) == DiskFormatError::InvalidSize,
+               "Accepted an extent that exceeded the device") ||
+        !check(image.open(QIODevice::ReadOnly), "Could not reopen the recording card"))
+        return false;
+    const auto mbr = image.read(512);
+    image.seek(4 * mib);
+    const auto boot = image.read(512);
+    return check(mbr.size() == 512 && boot.size() == 512 &&
+                     qFromLittleEndian<quint32>(mbr.constData() + 458) == 96 * mib / 512 &&
+                     qFromLittleEndian<quint32>(boot.constData() + 32) == 96 * mib / 512 &&
+                     boot.mid(71, 11) == "RECORDINGS " && image.size() == 256 * mib,
+                 "Recording FAT32 extent, label or target capacity differs from the requested layout");
+}
+
 bool testDiskFormatter()
 {
     QTemporaryDir temporaryDirectory;
@@ -1561,6 +1589,7 @@ int main(int argc, char *argv[])
     failures += testArchivePathValidation() ? 0 : 1;
     failures += testDriveSafetyPolicy() ? 0 : 1;
     failures += testDiskFormatter() ? 0 : 1;
+    failures += testSizedRecordingCard() ? 0 : 1;
     failures += testGptRelocation() ? 0 : 1;
     failures += testOfflineStorageProvisioning(false) ? 0 : 1;
     failures += testOfflineStorageProvisioning(true) ? 0 : 1;

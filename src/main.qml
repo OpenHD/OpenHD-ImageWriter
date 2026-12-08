@@ -186,10 +186,10 @@ ApplicationWindow {
         imageWriter.requestPartitionPlan()
     }
 
-    function acceptPartitionReview(recordingsSizeBytes, systemSizeBytes, configSizeBytes) {
+    function acceptPartitionReview(recordingsSizeBytes, systemSizeBytes, configSizeBytes, prepareRecordingCard, picoNand) {
         var feature = currentFeature()
         if (feature && feature.acceptPartitionReview)
-            feature.acceptPartitionReview(recordingsSizeBytes, systemSizeBytes, configSizeBytes)
+            feature.acceptPartitionReview(recordingsSizeBytes, systemSizeBytes, configSizeBytes, prepareRecordingCard, picoNand)
     }
 
     Connections {
@@ -899,7 +899,8 @@ ApplicationWindow {
         y: window.embeddedMode ? 0 : titleBar.height
         height: parent ? parent.height - y : 0
         onClosed: imageWriter.cancelPartitionPlan()
-        onYes: window.acceptPartitionReview(selectedRecordingsBytes, selectedSystemBytes, selectedConfigBytes)
+        onYes: window.acceptPartitionReview(selectedRecordingsBytes, selectedSystemBytes, selectedConfigBytes,
+                                            prepareRecordingCard, plan.recordingCardSupported === true)
     }
 
     // Frameless desktop windows do not receive native resize borders. These

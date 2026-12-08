@@ -367,7 +367,7 @@ DiskFormatError formatPartition(FileOperations &file, quint64 partitionOffset,
 } // namespace
 
 DiskFormatError DiskFormatter::formatFat32(const QString &devicePath,
-                                           const QByteArray &volumeLabel)
+                                           const QByteArray &volumeLabel, quint64 partitionBytes)
 {
     std::unique_ptr<FileOperations> file = FileOperations::create();
     if (file->openDevice(devicePath, true) != FileError::Success)
@@ -375,8 +375,17 @@ DiskFormatError DiskFormatter::formatFat32(const QString &devicePath,
 
     quint64 deviceBytes = 0;
     FatLayout layout;
-    if (file->size(deviceBytes) != FileError::Success ||
-        !calculateLayout(deviceBytes, layout))
+    if (file->size(deviceBytes) != FileError::Success)
+        return DiskFormatError::InvalidSize;
+    if (partitionBytes) {
+        constexpr quint64 offset = quint64(PartitionStart) * SectorSize;
+        if (deviceBytes <= offset || partitionBytes > deviceBytes - offset ||
+            partitionBytes % SectorSize)
+            return DiskFormatError::InvalidSize;
+        deviceBytes = offset + partitionBytes;
+    }
+    if (!calculateLayout(deviceBytes, layout) ||
+        (partitionBytes && quint64(layout.totalSectors) * SectorSize != partitionBytes))
         return DiskFormatError::InvalidSize;
 
     DiskFormatError result = formatPartition(*file, quint64(PartitionStart) * SectorSize,

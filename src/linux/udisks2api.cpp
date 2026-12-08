@@ -91,7 +91,8 @@ void UDisks2Api::_unmountDrive(const QString &driveDbusPath)
     }
 }
 
-bool UDisks2Api::formatDrive(const QString &device, bool mountAfterwards, const QString &label)
+bool UDisks2Api::formatDrive(const QString &device, bool mountAfterwards, const QString &label,
+                             quint64 partitionBytes)
 {
     QString devpath = _resolveDevice(device);
     if (devpath.isEmpty())
@@ -122,7 +123,10 @@ bool UDisks2Api::formatDrive(const QString &device, bool mountAfterwards, const 
     /* The all-in-one CreatePartitionAndFormat udisks2 method seems to not always
        work properly. Do seperate actions with sleep in between instead */
     qDebug() << "Adding partition";
-    QDBusReply<QDBusObjectPath> newpartition = partitiontable.call("CreatePartition", QVariant((qulonglong) 4*1024*1024), QVariant((qulonglong) 0), "0x0e", "", partOptions);
+    const QString partitionType = label.isEmpty() ? QStringLiteral("0x0e") : QStringLiteral("0x0c");
+    QDBusReply<QDBusObjectPath> newpartition = partitiontable.call(
+        "CreatePartition", QVariant::fromValue<qulonglong>(4 * 1024 * 1024),
+        QVariant::fromValue<qulonglong>(partitionBytes), partitionType, QString(), partOptions);
     if (!newpartition.isValid())
     {
         qDebug() << "Error adding partition:" << newpartition.error().message();
@@ -136,8 +140,10 @@ bool UDisks2Api::formatDrive(const QString &device, bool mountAfterwards, const 
          * lives at the same sector in the new partition table as before */
         _unmountDrive(drive);
     }
-    if (!label.isEmpty())
+    if (!label.isEmpty()) {
         formatOptions.insert(QStringLiteral("label"), label);
+        formatOptions.insert(QStringLiteral("mkfs-args"), QStringList{QStringLiteral("-F"), QStringLiteral("32")});
+    }
     qDebug() << "Formatting drive as FAT32";
     QDBusInterface newblockdevice("org.freedesktop.UDisks2", newpartition.value().path(),
                                   "org.freedesktop.UDisks2.Block", QDBusConnection::systemBus());

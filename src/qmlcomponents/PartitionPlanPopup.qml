@@ -9,6 +9,7 @@ Dialog {
     property string sourceName: ""
     property string targetName: ""
     property bool automaticPartitioning: true
+    readonly property bool prepareRecordingCard: !recordingCardSetup.visible || recordingCardSetup.checked
     readonly property bool narrow: width < 720
     readonly property bool canErase: !plan.loading && plan.ok === true
     readonly property var partitions: plan.partitions || []
@@ -64,7 +65,10 @@ Dialog {
     }
     signal yes()
 
-    function openPopup() { open() }
+    function openPopup() {
+        recordingCardSetup.checked = true
+        open()
+    }
 
     function imageSizeMiB(name) {
         var rows = plan.partitions || []
@@ -246,7 +250,12 @@ Dialog {
                                             font.bold: true
                                             color: "#f3f7fa"
                                         }
-                                        Label { text: dialog.sizeText(dialog.diskBytes); color: "#99b5c6" }
+                                        Label {
+                                            text: dialog.plan.firmwareFootprintOnly
+                                                  ? qsTr("%1 in package").arg(dialog.sizeText(dialog.diskBytes))
+                                                  : dialog.sizeText(dialog.diskBytes)
+                                            color: "#99b5c6"
+                                        }
                                     }
                                 }
 
@@ -372,6 +381,14 @@ Dialog {
                                 }
                             }
                         }
+                    }
+
+                    CheckBox {
+                        id: recordingCardSetup
+                        objectName: "recordingCardSetup"
+                        visible: dialog.plan.recordingCardSupported === true
+                        text: qsTr("Set up a recording microSD card after flashing")
+                        checked: true
                     }
 
                     Label {

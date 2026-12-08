@@ -283,12 +283,17 @@ bool openRockchipPackage(const QString &path, const QTemporaryDir &temporary,
 
 QList<RockchipPartition> RockchipFlashThread::previewPartitions(const QString &path,
                                                                const std::atomic_bool &cancelled,
-                                                               QString *error)
+                                                               QString *error, bool *picoNand)
 {
     QTemporaryDir temporary;
     QString firmwareDirectory;
     if (!openRockchipPackage(path, temporary, cancelled, true, firmwareDirectory, error))
         return {};
+    if (picoNand) {
+        QFile environment(QDir(firmwareDirectory).filePath(".env.txt"));
+        *picoNand = environment.open(QIODevice::ReadOnly) &&
+                    environment.readAll().contains("mtdparts=spi-nand0:");
+    }
     QByteArray parameterData;
     return readRockchipPartitions(firmwareDirectory, parameterData, error);
 }
