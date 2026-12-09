@@ -842,18 +842,6 @@ Rectangle {
         }
     }
 
-    MsgPopup {
-        id: updatepopup
-        continueButton: false
-        yesButton: true
-        noButton: true
-        property url url
-        title: qsTr("Update available")
-        text: qsTr("There is a newer version of the ImageWriter is available.<br>Would you like to visit the website to download it?")
-        onYes: {
-            Qt.openUrlExternally(url)
-        }
-    }
 
     ImageOptionsPage {
         id: optionsPage
@@ -1200,12 +1188,7 @@ Rectangle {
 
         if ("imager" in o) {
             var imager = o["imager"]
-            if (imageWriter.getBoolSetting("check_version") && "latest_version" in imager && "url" in imager) {
-                if (!imageWriter.isEmbeddedMode() && imageWriter.isVersionNewer(imager["latest_version"])) {
-                    updatepopup.url = imager["url"]
-                    updatepopup.openPopup()
-                }
-            }
+            // New versions of the ImageWriter itself: see checkForUpdate in main.qml
             if ("default_os" in imager) {
                 selectNamedOS(imager["default_os"], osmodel)
             }

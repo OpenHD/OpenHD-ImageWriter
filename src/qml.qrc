@@ -70,6 +70,8 @@
         <file>qmlcomponents/LanguageSettingsPage.qml</file>
         <file>qmlcomponents/CacheSettingsSection.qml</file>
         <file>qmlcomponents/TesterSettingsSection.qml</file>
+        <file>qmlcomponents/UpdateSettingsSection.qml</file>
+        <file>qmlcomponents/UpdatePopup.qml</file>
         <file>qmlcomponents/FleetControlPage.qml</file>
         <file>icons/ui/home.svg</file>
         <file>icons/ui/tab-download.svg</file>

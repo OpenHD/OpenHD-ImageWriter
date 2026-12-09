@@ -94,11 +94,11 @@ if (NOT atomicbuiltin)
         endif()
 endif()
 
-set(SOURCES "offlinemaps/offlinemapbuilder.cpp" "main.cpp" "fatimagewriter.cpp" "rockchipconfiguration.cpp" "dependencies/fatfs/ff.c" "dependencies/fatfs/ffunicode.c" "archivepathvalidator.cpp" "certificatevalidator.cpp" "blockbatcher.cpp" "curlnetworkconfig.cpp" "curlretrypolicy.cpp" "diskformatter.cpp" "partitionimagereader.cpp" "drivesafetypolicy.cpp" "file_operations.cpp" "ringbuffer.cpp" "writeprogresswatchdog.cpp" "openhdimagecustomizer.cpp" "openhdstorageselector.cpp" "openhdstorageservice.cpp" "imagewriter.cpp" "networkaccessmanagerfactory.cpp"
+set(SOURCES "offlinemaps/offlinemapbuilder.cpp" "main.cpp" "fatimagewriter.cpp" "rockchipconfiguration.cpp" "dependencies/fatfs/ff.c" "dependencies/fatfs/ffunicode.c" "archivepathvalidator.cpp" "certificatevalidator.cpp" "blockbatcher.cpp" "curlnetworkconfig.cpp" "curlretrypolicy.cpp" "diskformatter.cpp" "partitionimagereader.cpp" "drivesafetypolicy.cpp" "file_operations.cpp" "ringbuffer.cpp" "writeprogresswatchdog.cpp" "openhdimagecustomizer.cpp" "openhdstorageselector.cpp" "openhdstorageservice.cpp" "imagewriter.cpp" "appupdater.cpp" "networkaccessmanagerfactory.cpp"
     "drivelistitem.cpp" "drivelistmodel.cpp" "drivelistmodelpollthread.cpp" "rockchipdevice.cpp" "rockchipfirmwarelayout.cpp" "rockchipflashthread.cpp" "nxpflashthread.cpp" "downloadthread.cpp" "downloadextractthread.cpp"
      "driveformatthread.cpp" "localfileextractthread.cpp" "powersaveblocker.cpp" "updateuploadthread.cpp" "qml.qrc" "dependencies/sha256crypt/sha256crypt.c" "cli.cpp")
 
-find_package(Qt5 REQUIRED COMPONENTS Core Quick LinguistTools Svg Sql OPTIONAL_COMPONENTS Widgets)
+find_package(Qt5 REQUIRED COMPONENTS Core Quick LinguistTools Svg Sql Network OPTIONAL_COMPONENTS Widgets)
 list(APPEND SOURCES offlinemaps/vectormapcatalog.cpp offlinemaps/vectormapcatalog.h)
 if (Qt5Widgets_FOUND)
     set(EXTRALIBS ${EXTRALIBS} Qt5::Widgets)
@@ -461,7 +461,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 else()
 include_directories(${CURL_INCLUDE_DIR} ${LibArchive_INCLUDE_DIR} ${OPENSSL_INCLUDE_DIR})
 target_link_libraries(${PROJECT_NAME} PRIVATE
-    Qt5::Core Qt5::Quick Qt5::Svg Qt5::Sql
+    Qt5::Core Qt5::Quick Qt5::Svg Qt5::Sql Qt5::Network
     ${CURL_LIBRARIES}
     ${LibArchive_LIBRARIES}
     ${OPENSSL_LIBRARIES}
@@ -556,6 +556,13 @@ if(BUILD_TESTING)
         target_link_libraries(rockchip_device_tests PRIVATE "-framework IOKit" "-framework CoreFoundation")
     endif()
     add_test(NAME rockchip_device_policy COMMAND rockchip_device_tests)
+
+    # How the ImageWriter reads Igor's update answer
+    add_executable(appupdater_tests test/appupdater_test.cpp appupdater.cpp appupdater.h)
+    target_include_directories(appupdater_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+    target_link_libraries(appupdater_tests PRIVATE Qt5::Core Qt5::Network Qt5::Gui)
+    add_dependencies(appupdater_tests OpenHDImageWriterBuildVersion)
+    add_test(NAME appupdater_feed COMMAND appupdater_tests)
     qt5_add_resources(SETTINGS_TEST_RESOURCES test/settings-test.qrc)
     add_executable(openhd_backend_tests
         ${SETTINGS_TEST_RESOURCES}

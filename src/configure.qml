@@ -314,6 +314,13 @@ ImButton {
                             Layout.preferredWidth: (parent.width - parent.columnSpacing) / parent.columns
                             Layout.preferredHeight: Math.max(220, implicitHeight)
                         }
+
+                        UpdateSettingsSection {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.preferredWidth: (parent.width - parent.columnSpacing) / parent.columns
+                            Layout.preferredHeight: Math.max(220, implicitHeight)
+                        }
                     }
                 }
             }

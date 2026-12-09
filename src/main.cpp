@@ -22,6 +22,7 @@
 #include <QLocale>
 #include <QScreen>
 #include <QSettings>
+#include "appupdater.h"
 #include <QTimer>
 #include <QFont>
 #include <QFontDatabase>
@@ -287,6 +288,8 @@ int main(int argc, char *argv[])
     imageWriter.setEngine(&engine);
     engine.setNetworkAccessManagerFactory(&namf);
     engine.rootContext()->setContextProperty("imageWriter", &imageWriter);
+    AppUpdater appUpdater;
+    engine.rootContext()->setContextProperty("appUpdater", &appUpdater);
     engine.rootContext()->setContextProperty("_offlineMapBuilder", &offlineMapBuilder);
     engine.rootContext()->setContextProperty("_vectorMapCatalog", &vectorMapCatalog);
     engine.rootContext()->setContextProperty("driveListModel", imageWriter.getDriveList());
