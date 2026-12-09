@@ -45,17 +45,27 @@ SettingsSection {
             problem = qsTr("Paste the invitation link and choose a name.")
             return
         }
+        var igor = imageWriter.igorUrl()
+        if (!imageWriter.mayCarryToken(igor)) {
+            problem = qsTr("Igor has to be reached over https to join.")
+            return
+        }
         busy = true
         problem = ""
         var xhr = new XMLHttpRequest()
-        xhr.timeout = 15000
+        joinRequest = xhr
+        joinDeadline.restart()
         xhr.onreadystatechange = function() {
-            if (xhr.readyState !== xhr.DONE)
+            if (xhr.readyState !== xhr.DONE || joinRequest !== xhr)
                 return
+            joinDeadline.stop()
+            joinRequest = null
             busy = false
             var answer = null
             try { answer = JSON.parse(xhr.responseText) } catch (e) {}
             if (xhr.status === 200 && answer && answer.token) {
+                // The token belongs to this Igor and is only sent back there
+                imageWriter.setSetting("igor_tester_origin", imageWriter.originOf(igor))
                 imageWriter.setSetting("igor_tester_name", String(answer.name || name))
                 imageWriter.setSetting("igor_tester_token", String(answer.token))
                 linkField.text = ""
@@ -70,14 +80,30 @@ SettingsSection {
                 problem = qsTr("Igor could not be reached. Check the internet connection.")
             }
         }
-        xhr.open("POST", imageWriter.igorUrl() + "/api/tester/join")
+        xhr.open("POST", igor + "/api/tester/join")
         xhr.setRequestHeader("Content-Type", "application/json")
         xhr.send(JSON.stringify({ code: code, name: name }))
+    }
+
+    /* Qt 5.15's XMLHttpRequest has no timeout of its own */
+    property var joinRequest: null
+    Timer {
+        id: joinDeadline
+        interval: 15000
+        onTriggered: {
+            var xhr = root.joinRequest
+            root.joinRequest = null
+            root.busy = false
+            root.problem = qsTr("Igor could not be reached. Check the internet connection.")
+            if (xhr)
+                xhr.abort()
+        }
     }
 
     function leave() {
         imageWriter.setSetting("igor_tester_name", "")
         imageWriter.setSetting("igor_tester_token", "")
+        imageWriter.setSetting("igor_tester_origin", "")
     }
 
     ColumnLayout {

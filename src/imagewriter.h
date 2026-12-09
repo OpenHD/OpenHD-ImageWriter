@@ -116,6 +116,12 @@ public:
     Q_INVOKABLE QUrl fallbackOsListUrl() const;
     /* Address of Igor, taken from the repository when it is an Igor catalog */
     Q_INVOKABLE QString igorUrl() const;
+    /* scheme://host[:port] of a URL; what a tester token is bound to */
+    Q_INVOKABLE static QString originOf(const QUrl &url);
+    /* The tester token, if url belongs to the Igor that issued it and the way there is encrypted (or local); else empty */
+    Q_INVOKABLE QString testerTokenFor(const QUrl &url);
+    /* https, or this computer: the only ways a tester token may go */
+    Q_INVOKABLE static bool mayCarryToken(const QUrl &url);
 
     /* Function to return version */
     Q_INVOKABLE QString constantVersion() const;

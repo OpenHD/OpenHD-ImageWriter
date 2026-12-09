@@ -190,7 +190,7 @@ function _devicePositions(document) {
 
 /* Entries without a kind are images; update packages are only offered where asked for. */
 function _isKind(entry, kind) {
-    return !entry.kind || String(entry.kind).toLowerCase() === kind
+    return String(entry.kind || "image").toLowerCase() === kind
 }
 
 function _channel(entry) {

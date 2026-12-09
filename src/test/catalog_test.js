@@ -102,7 +102,9 @@ assert.strictEqual(fromIgor[2].subitems[0].platform, "raspberry-pi-5")
 assert.strictEqual(fromIgor[0].subitems[0].subitems[0].name, "OpenHD X20 old")
 const updates = context.normalise(igor, "en_US", "update")
 assert.strictEqual(updates.length, 1)
-assert.strictEqual(updates[0].subitems[0].subitems[0].name, "Update")
+// Only the update package: entries without a kind are images
+const leaves = g => g.subitems ? [].concat(...Array.from(g.subitems, leaves)) : [g.name]
+assert.deepStrictEqual([].concat(...Array.from(updates, leaves)), ["Update"])
 
 console.log("catalog tests passed")
 

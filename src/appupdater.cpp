@@ -19,6 +19,10 @@
 #include <QUrlQuery>
 #include <QVersionNumber>
 
+#if defined(Q_OS_WIN)
+#  include <windows.h>
+#endif
+
 namespace {
 const char *APP = "imagewriter";
 const qint64 MAX_SIZE = 2LL << 30; // an installer, not an image
@@ -66,6 +70,16 @@ QString AppUpdater::detectPlatform()
 #endif
 }
 
+bool AppUpdater::mayCarryToken(const QUrl &url)
+{
+    if (url.scheme() == QLatin1String("https"))
+        return true;
+    const QString host = url.host().toLower();
+    return url.scheme() == QLatin1String("http")
+            && (host == QLatin1String("localhost") || host.endsWith(QLatin1String(".localhost"))
+                || host == QLatin1String("127.0.0.1") || host == QLatin1String("::1"));
+}
+
 bool AppUpdater::newer(const QString &a, const QString &b)
 {
     return QVersionNumber::fromString(a) > QVersionNumber::fromString(b);
@@ -100,7 +114,7 @@ void AppUpdater::check(const QString &igorUrl, const QString &token, const QStri
     QNetworkRequest request(url);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setTransferTimeout(15000);
-    if (!token.isEmpty())
+    if (!token.isEmpty() && mayCarryToken(url))
         request.setRawHeader("X-Igor-Tester", token.toUtf8());
     setState(QStringLiteral("checking"));
     QNetworkReply *reply = _net.get(request);
@@ -167,10 +181,12 @@ void AppUpdater::download()
 {
     if (_url.isEmpty() || _state == QLatin1String("downloading"))
         return;
-    QString dir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    QString dir = _downloadDir;
+    if (dir.isEmpty())
+        dir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
     if (dir.isEmpty() || !QDir(dir).exists())
         dir = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
-    _path = QDir(dir).filePath(_filename);
+    _path = freePath(dir);
     _file.setFileName(_path + QStringLiteral(".part"));
     if (!_file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         setState(QStringLiteral("failed"), tr("Cannot write to %1").arg(dir));
@@ -196,6 +212,20 @@ void AppUpdater::download()
     connect(_reply, &QNetworkReply::finished, this, &AppUpdater::finishDownload);
 }
 
+/* A name in dir that is not taken yet: files already there (an older download, or the user's own) are never overwritten */
+QString AppUpdater::freePath(const QString &dir) const
+{
+    const QFileInfo name(_filename);
+    const QString base = name.completeBaseName(), suffix = name.suffix();
+    for (int n = 0; ; ++n) {
+        const QString file = n == 0 ? _filename
+                : base + QStringLiteral(" (%1)").arg(n) + (suffix.isEmpty() ? QString() : QStringLiteral(".") + suffix);
+        const QString path = QDir(dir).filePath(file);
+        if (!QFileInfo::exists(path) && !QFileInfo::exists(path + QStringLiteral(".part")))
+            return path;
+    }
+}
+
 void AppUpdater::finishDownload()
 {
     QNetworkReply *reply = _reply;
@@ -216,7 +246,6 @@ void AppUpdater::finishDownload()
         setState(QStringLiteral("failed"), tr("The download is damaged (checksum does not match). Please try again."));
         return;
     }
-    QFile::remove(_path);
     if (!_file.rename(_path)) {
         setState(QStringLiteral("failed"), tr("Cannot save %1").arg(_path));
         return;
@@ -235,14 +264,49 @@ bool AppUpdater::install()
 {
     if (_state != QLatin1String("ready"))
         return false;
+    if (_busy && _busy()) {
+        _error = tr("Please wait until writing has finished, then install the update.");
+        emit changed();
+        return false;
+    }
+    _error.clear();
+    const auto damaged = [this]() {
+        setState(QStringLiteral("failed"), tr("The downloaded file has changed since it was checked; it was not started. Please download it again."));
+        return false;
+    };
 #if defined(Q_OS_WIN)
-    if (!QProcess::startDetached(_path, QStringList())) {
+    // Held open without write or delete sharing while it is checked and started, so nobody can swap it in between
+    HANDLE handle = CreateFileW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(_path).utf16()), GENERIC_READ,
+                                FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return damaged();
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    qint64 total = 0;
+    QByteArray buffer(1 << 20, Qt::Uninitialized);
+    DWORD got = 0;
+    while (ReadFile(handle, buffer.data(), DWORD(buffer.size()), &got, nullptr) && got > 0) {
+        hash.addData(buffer.constData(), int(got));
+        total += got;
+    }
+    if (total != _size || QString::fromLatin1(hash.result().toHex()) != _sha256) {
+        CloseHandle(handle);
+        return damaged();
+    }
+    const bool started = QProcess::startDetached(_path, QStringList());
+    CloseHandle(handle);
+    if (!started) {
         setState(QStringLiteral("failed"), tr("The installer could not be started: %1").arg(_path));
         return false;
     }
     emit quitRequested();
     return true;
 #else
+    QFile file(_path);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!file.open(QIODevice::ReadOnly) || !hash.addData(&file) || file.size() != _size
+            || QString::fromLatin1(hash.result().toHex()) != _sha256)
+        return damaged();
+    file.close();
     if (!QDesktopServices::openUrl(QUrl::fromLocalFile(_path))) {
         setState(QStringLiteral("failed"), tr("Could not open %1; it is in your downloads.").arg(_path));
         return false;

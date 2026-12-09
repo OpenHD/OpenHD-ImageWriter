@@ -18,6 +18,8 @@
 #include <QStringList>
 #include <QUrl>
 
+#include <functional>
+
 class QNetworkReply;
 
 class AppUpdater : public QObject
@@ -45,7 +47,8 @@ public:
     Q_INVOKABLE void check(const QString &igorUrl, const QString &token, const QString &channel);
     Q_INVOKABLE void download();
     Q_INVOKABLE void cancel();
-    /* Starts the installer (Windows) or opens the downloaded file; true when it could be started */
+    /* Checks the downloaded file once more, then starts the installer (Windows) or opens it;
+       true when it could be started. Refused while busy() says a card or device is being written. */
     Q_INVOKABLE bool install();
 
     QString state() const { return _state; }
@@ -67,8 +70,14 @@ public:
     static QString detectPlatform();
     /* Version a is newer than b, by numbers */
     static bool newer(const QString &a, const QString &b);
+    /* The tester token only travels encrypted, or to this computer (local tests) */
+    static bool mayCarryToken(const QUrl &url);
     /* For tests and odd installations */
     void setPlatform(const QString &platform) { _platform = platform; }
+    /* Where installers are saved; default: the downloads folder, else the temporary one */
+    void setDownloadDir(const QString &dir) { _downloadDir = dir; }
+    /* Asked before installing: true while writing must not be interrupted */
+    void setBusy(std::function<bool()> busy) { _busy = std::move(busy); }
     /* Reads Igor's answer; used by tests too */
     bool take(const QByteArray &json, const QString &current);
 
@@ -81,6 +90,7 @@ signals:
 private:
     void setState(const QString &state, const QString &error = QString());
     void finishDownload();
+    QString freePath(const QString &dir) const;
 
     QNetworkAccessManager _net;
     QPointer<QNetworkReply> _reply;
@@ -89,7 +99,8 @@ private:
     QString _platform, _state = QStringLiteral("idle"), _version, _channel, _notes, _page, _error;
     QStringList _channels;
     QUrl _url;
-    QString _sha256, _filename, _path;
+    QString _sha256, _filename, _path, _downloadDir;
+    std::function<bool()> _busy;
     qint64 _size = 0;
     double _progress = 0;
 };

@@ -4,6 +4,7 @@
  */
 
 #include "imagewriter.h"
+#include "appupdater.h"
 #include "diskformatter.h"
 #include "certificatevalidator.h"
 #include "openhdimagecustomizer.h"
@@ -1126,6 +1127,29 @@ QString ImageWriter::igorUrl() const
     const QString repo = _repo.toString(QUrl::RemoveQuery | QUrl::RemoveFragment);
     return repo.endsWith(QStringLiteral(IGOR_CATALOG_PATH))
             ? repo.chopped(int(qstrlen(IGOR_CATALOG_PATH))) : QStringLiteral(IGOR_URL);
+}
+
+QString ImageWriter::originOf(const QUrl &url)
+{
+    return url.adjusted(QUrl::RemovePath | QUrl::RemoveQuery | QUrl::RemoveFragment | QUrl::RemoveUserInfo)
+            .toString(QUrl::StripTrailingSlash).toLower();
+}
+
+bool ImageWriter::mayCarryToken(const QUrl &url)
+{
+    return AppUpdater::mayCarryToken(url);
+}
+
+QString ImageWriter::testerTokenFor(const QUrl &url)
+{
+    const QString token = getValue(QStringLiteral("igor_tester_token"));
+    if (token.isEmpty() || !AppUpdater::mayCarryToken(url))
+        return QString();
+    // Tokens from before the origin was kept came from the default Igor
+    QString origin = getValue(QStringLiteral("igor_tester_origin"));
+    if (origin.isEmpty())
+        origin = originOf(QUrl(QStringLiteral(IGOR_URL)));
+    return originOf(url) == origin ? token : QString();
 }
 
 /* Function to return version */

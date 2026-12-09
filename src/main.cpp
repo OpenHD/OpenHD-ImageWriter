@@ -289,6 +289,7 @@ int main(int argc, char *argv[])
     engine.setNetworkAccessManagerFactory(&namf);
     engine.rootContext()->setContextProperty("imageWriter", &imageWriter);
     AppUpdater appUpdater;
+    appUpdater.setBusy([&imageWriter]() { return imageWriter.isWriting(); });
     engine.rootContext()->setContextProperty("appUpdater", &appUpdater);
     engine.rootContext()->setContextProperty("_offlineMapBuilder", &offlineMapBuilder);
     engine.rootContext()->setContextProperty("_vectorMapCatalog", &vectorMapCatalog);

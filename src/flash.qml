@@ -2774,15 +2774,24 @@ Rectangle {
         return true
     }
 
+    /* Each load gets a number; answers of an earlier one (e.g. from before joining or leaving) are dropped */
+    property int catalogRequest: 0
+
     function fetchOSlist() {
         imageSelectionPage.officialCatalogLoading = true
-        var token = imageWriter.getValue("igor_tester_token")
+        var request = ++catalogRequest
+        // Only to the Igor that issued it, and only encrypted
+        var token = imageWriter.testerTokenFor(imageWriter.constantOsListUrl())
         var headers = token ? { "X-Igor-Tester": token } : {}
         var failed = function() {
+            if (request !== catalogRequest)
+                return
             imageSelectionPage.officialCatalogLoading = false
             onError(qsTr("Error downloading OS list from Internet"))
         }
         var loaded = function (x) {
+            if (request !== catalogRequest)
+                return
             imageSelectionPage.officialCatalogLoading = false
             var o = JSON.parse(x.responseText)
             if (!takeTester(o, token))
@@ -2814,8 +2823,10 @@ Rectangle {
         }
         httpRequest(imageWriter.constantOsListUrl(), loaded, function() {
             var fallback = imageWriter.fallbackOsListUrl().toString()
+            if (request !== catalogRequest)
+                return
             if (fallback)
-                httpRequest(fallback, loaded, failed)
+                httpRequest(fallback, loaded, failed) // GitHub's list: no token
             else
                 failed()
         }, headers)

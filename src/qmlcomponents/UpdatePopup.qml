@@ -71,11 +71,11 @@ Popup {
         Text {
             Layout.fillWidth: true
             visible: text.length > 0
-            text: appUpdater.state === "failed" ? appUpdater.error
+            text: appUpdater.state === "failed" || appUpdater.error.length > 0 ? appUpdater.error
                 : appUpdater.state === "ready" ? qsTr("Downloaded and checked: %1").arg(appUpdater.file) + "\n" + appUpdater.installHint
                 : !appUpdater.canInstall ? qsTr("There is no installer for this system here; the download page has all of them.")
                 : ""
-            color: appUpdater.state === "failed" ? "#efad73" : "#9fb3bf"
+            color: appUpdater.error.length > 0 ? "#efad73" : "#9fb3bf"
             font.pixelSize: 12
             wrapMode: Text.WordWrap
         }

@@ -903,7 +903,7 @@ ApplicationWindow {
         if (embeddedMode)
             return
         updateAskedByUser = byUser
-        var token = imageWriter.getValue("igor_tester_token")
+        var token = imageWriter.testerTokenFor(imageWriter.igorUrl())
         // Testing and development need an invitation; without one Igor answers for stable anyway
         var channel = token ? (imageWriter.getValue("update_channel") || "stable") : "stable"
         appUpdater.check(imageWriter.igorUrl(), token, channel)

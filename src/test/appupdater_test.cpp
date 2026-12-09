@@ -14,6 +14,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
@@ -85,22 +86,47 @@ int main(int argc, char **argv)
     AppUpdater other; other.setPlatform("");
     ok(other.take(feed(url, sha, installer.size()), "4.2.10") && !other.canInstall() && other.version() == "4.2.30", "without installer: only the download page");
 
+    ok(AppUpdater::mayCarryToken(QUrl("https://igor.openhdfpv.org/api/apps/imagewriter"))
+       && AppUpdater::mayCarryToken(QUrl("http://igor.localhost:8088/api"))
+       && AppUpdater::mayCarryToken(QUrl("http://127.0.0.1:9/api"))
+       && !AppUpdater::mayCarryToken(QUrl("http://catalog.example/api"))
+       && !AppUpdater::mayCarryToken(QUrl("http://localhost.example.com/api")), "the tester token only goes over https or to this computer");
+
+    // Everything happens in a folder of its own; a file of the same name that is already there stays as it is
+    QTemporaryDir dir;
+    windows.setDownloadDir(dir.path());
+    QFile mine(dir.filePath("setup.exe"));
+    ok(mine.open(QIODevice::WriteOnly) && mine.write("the user's own file") > 0, "a file of the same name exists");
+    mine.close();
     windows.download();
     waitFor(windows, {"ready", "failed"});
     ok(windows.state() == "ready", "the download is checked and kept");
     const QString saved = windows.file();
-    const QString folder = QFileInfo(saved).absolutePath();
     QFile file(saved);
-    ok(QFileInfo(saved).fileName() == "setup.exe" && (folder == QFileInfo(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)).absoluteFilePath()
-        || folder == QFileInfo(QStandardPaths::writableLocation(QStandardPaths::TempLocation)).absoluteFilePath()), "under its own name, in the downloads (or temp)");
+    ok(QFileInfo(saved).fileName() == "setup (1).exe" && QFileInfo(saved).absolutePath() == QFileInfo(dir.path()).absoluteFilePath(),
+       "under a free name next to it, never ../ outside");
     ok(file.open(QIODevice::ReadOnly) && file.readAll() == installer, "with the checked content");
-    file.close(); file.remove();
+    file.close();
+    ok(mine.open(QIODevice::ReadOnly) && mine.readAll() == "the user's own file", "the existing file is untouched");
+    mine.close();
+
+    // Not while a card is written
+    bool writing = true;
+    windows.setBusy([&writing]() { return writing; });
+    ok(!windows.install() && windows.state() == "ready" && !windows.error().isEmpty(), "installing waits while writing");
+
+    // Swapped after the check: not started
+    writing = false;
+    ok(file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write("evil bytes here") > 0, "someone swaps the file");
+    file.close();
+    ok(!windows.install() && windows.state() == "failed", "a changed file is not started");
 
     AppUpdater damaged; damaged.setPlatform("imagewriter-windows");
+    damaged.setDownloadDir(dir.path());
     damaged.take(feed(url, QByteArray(64, 'a'), installer.size()), "4.2.10");
     damaged.download();
     waitFor(damaged, {"ready", "failed"});
-    ok(damaged.state() == "failed" && !QFile::exists(saved), "a wrong checksum is refused and nothing stays");
+    ok(damaged.state() == "failed" && !QFile::exists(damaged.file()) && !QFile::exists(damaged.file() + ".part"), "a wrong checksum is refused and nothing stays");
 
     return failures ? 1 : 0;
 }

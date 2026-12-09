@@ -15,6 +15,8 @@ SettingsSection {
     outlineColor: "#1e3347"
     surfaceRadius: 10
 
+    /* The settings page asks the main window, which owns the check and its popup */
+    signal checkRequested()
     property bool tester: imageWriter.getValue("igor_tester_token").length > 0
     property string channel: tester ? (imageWriter.getValue("update_channel") || "stable") : "stable"
     property bool asked: false
@@ -100,7 +102,7 @@ SettingsSection {
             enabled: appUpdater.state !== "checking" && appUpdater.state !== "downloading"
             onClicked: {
                 root.asked = true
-                window.checkForUpdate(true)
+                root.checkRequested()
             }
         }
     }
