@@ -39,6 +39,8 @@ SettingsSection {
     }
 
     function join() {
+        if (busy)
+            return
         var code = codeOf(linkField.text)
         var name = nameField.text.trim()
         if (!code || !name) {

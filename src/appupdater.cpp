@@ -105,16 +105,22 @@ void AppUpdater::setState(const QString &state, const QString &error)
 
 void AppUpdater::check(const QString &igorUrl, const QString &token, const QString &channel)
 {
-    if (_state == QLatin1String("checking") || _state == QLatin1String("downloading"))
+    // A downloaded installer is kept as it was checked; a new answer could change what it is checked against
+    if (_state == QLatin1String("checking") || _state == QLatin1String("downloading") || _state == QLatin1String("ready"))
         return;
     QUrl url(igorUrl + QStringLiteral("/api/apps/") + QLatin1String(APP));
+    // What to install comes from this answer, so it has to be authentic: https (or this computer, for tests)
+    if (!mayCarryToken(url)) {
+        setState(QStringLiteral("failed"), tr("Updates are only looked for over https."));
+        return;
+    }
     QUrlQuery query;
     query.addQueryItem(QStringLiteral("channel"), channel.isEmpty() ? QStringLiteral("stable") : channel);
     url.setQuery(query);
     QNetworkRequest request(url);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setTransferTimeout(15000);
-    if (!token.isEmpty() && mayCarryToken(url))
+    if (!token.isEmpty())
         request.setRawHeader("X-Igor-Tester", token.toUtf8());
     setState(QStringLiteral("checking"));
     QNetworkReply *reply = _net.get(request);
@@ -179,7 +185,8 @@ bool AppUpdater::take(const QByteArray &json, const QString &current)
 
 void AppUpdater::download()
 {
-    if (_url.isEmpty() || _state == QLatin1String("downloading"))
+    // Only for what the last answer offered, not while a new one is on its way
+    if (_url.isEmpty() || (_state != QLatin1String("available") && _state != QLatin1String("failed")))
         return;
     QString dir = _downloadDir;
     if (dir.isEmpty())

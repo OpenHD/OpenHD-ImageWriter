@@ -110,6 +110,15 @@ int main(int argc, char **argv)
     ok(mine.open(QIODevice::ReadOnly) && mine.readAll() == "the user's own file", "the existing file is untouched");
     mine.close();
 
+    // A checked download stays as it is: no new check or download replaces what it is checked against
+    windows.check(QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()), QString(), "stable");
+    windows.download();
+    ok(windows.state() == "ready", "a new check or download waits until the checked one is installed or dropped");
+
+    AppUpdater plain; plain.setPlatform("imagewriter-windows");
+    plain.check(QStringLiteral("http://igor.example"), QString(), "stable");
+    ok(plain.state() == "failed", "update answers are only taken over https (or from this computer)");
+
     // Not while a card is written
     bool writing = true;
     windows.setBusy([&writing]() { return writing; });

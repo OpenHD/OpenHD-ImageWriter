@@ -2398,13 +2398,35 @@ Rectangle {
     }
 
     /* Utility functions */
+    /* Qt 5.15's XMLHttpRequest has no timeout of its own: a request without an answer is aborted after 15 s,
+       which counts as a failure (so the fallback list is tried) */
+    Component {
+        id: requestDeadline
+        Timer { interval: 15000 }
+    }
+
     function httpRequest(url, callback, errorCallback, headers) {
         var xhr = new XMLHttpRequest();
-        xhr.timeout = 5000
+        var deadline = requestDeadline.createObject(window)
+        var finished = false
+        deadline.triggered.connect(function() {
+            if (finished)
+                return
+            finished = true
+            deadline.destroy()
+            xhr.abort()
+            if (errorCallback)
+                errorCallback(xhr)
+            else
+                onError(qsTr("Error downloading OS list from Internet"))
+        })
         xhr.onreadystatechange = (function(x) {
             return function() {
-                if (x.readyState === x.DONE)
+                if (x.readyState === x.DONE && !finished)
                 {
+                    finished = true
+                    deadline.stop()
+                    deadline.destroy()
                     if (x.status === 200)
                     {
                         callback(x)
@@ -2423,6 +2445,7 @@ Rectangle {
         for (var name in headers || {})
             xhr.setRequestHeader(name, headers[name])
         xhr.send()
+        deadline.start()
     }
 
     /* Slots for signals imagewrite emits */
