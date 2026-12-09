@@ -7,14 +7,15 @@
  */
 
 
-/* Repository URL */
+/* Igor keeps the catalog of images, counts downloads and knows the testers */
+#define IGOR_URL                          "https://igor.openhdfpv.org"
+#define IGOR_CATALOG_PATH                 "/api/imagewriter/catalog"
+
+/* Older hand-made list, only used while Igor cannot be reached */
 #define OSLIST_URL                        "https://github.com/OpenHD/OpenHD-ImageWriter/releases/download/Json/OpenHD-download-index.json"
 
 /* Time synchronization URL (only used on eglfs QPA platform, URL must be HTTP) */
 #define TIME_URL                          "https://github.com/OpenHD/OpenHD-ImageWriter/releases/download/Json/OpenHD-Images.json?time_synchronization"
-
-/* Phone home the name of images downloaded for image popularity ranking */
-#define TELEMETRY_URL                     "https://IhateThatfeature.de"
 
 /* Hash algorithm for verifying (uncompressed image) checksum */
 #define OSLIST_HASH_ALGORITHM             QCryptographicHash::Sha256

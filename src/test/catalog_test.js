@@ -69,4 +69,39 @@ assert.ok(currentCatalog.length > 0)
 assert.ok(currentCatalog[0].subitems.length > 0)
 assert.ok(context.flattenSubitems(currentCatalog)[0].subitems_json)
 
+/* Igor's catalog states hardware, channel and kind; nothing has to be guessed */
+const igor = {
+    tester: null,
+    devices: [
+        { slug: "raspberry-pi-5", name: "Raspberry Pi 5", manufacturer: "raspberry-pi", position: 40 },
+        { slug: "raspberry-pi-2-4", name: "Raspberry Pi 2–4", manufacturer: "raspberry-pi", position: 10 },
+        { slug: "x20", name: "X20", manufacturer: "openhd", position: 10 }
+    ],
+    images: [
+        { name: "OpenHD 2.8.0", version: "2.8.0", channel: "stable", kind: "image", platform: "raspberry-pi-5", board_name: "Raspberry Pi 5",
+          manufacturer: "raspberry-pi", manufacturer_name: "Raspberry Pi", url: "https://igor/download/file/1/a.img.xz", release_date: "2026-12-01" },
+        { name: "OpenHD 2.8.0", version: "2.8.0", channel: "stable", kind: "image", platform: "raspberry-pi-2-4", board_name: "Raspberry Pi 2–4",
+          manufacturer: "raspberry-pi", manufacturer_name: "Raspberry Pi", url: "https://igor/download/file/2/b.img.xz", release_date: "2026-12-01" },
+        /* The name says X20 and Rock5, the stated device wins */
+        { name: "X20 Rock5 nightly", version: "2.8.1-nightly.3", channel: "testing", kind: "image", platform: "raspberry-pi-5", board_name: "Raspberry Pi 5",
+          manufacturer: "raspberry-pi", manufacturer_name: "Raspberry Pi", url: "https://igor/download/file/3/c.img.xz", release_date: "2026-12-08" },
+        { name: "Update", version: "2.8.0", channel: "stable", kind: "update", platform: "x20", board_name: "X20",
+          manufacturer: "openhd", manufacturer_name: "OpenHD Hardware", url: "https://igor/download/file/4/d.tar", release_date: "2026-12-01" },
+        /* Without a device Igor only knows the category: guessed as before */
+        { name: "OpenHD X20 old", channel: "stable", category: "X20", url: "https://igor/download/file/5/x20-old.img.xz", release_date: "2024-01-01",
+          platform: null, manufacturer: null, board_name: null }
+    ]
+}
+const fromIgor = context.normalise(igor, "en_US")
+assert.deepStrictEqual(Array.from(fromIgor, g => g.channel + ":" + g.name), [
+    "stable:OpenHD Hardware", "stable:Raspberry Pi", "development:Raspberry Pi"
+])
+assert.deepStrictEqual(Array.from(fromIgor[1].subitems, b => b.name), ["Raspberry Pi 2–4", "Raspberry Pi 5"])
+assert.strictEqual(fromIgor[1].icon, "icons/manufacturers/raspberrypi-mono.svg")
+assert.strictEqual(fromIgor[2].subitems[0].platform, "raspberry-pi-5")
+assert.strictEqual(fromIgor[0].subitems[0].subitems[0].name, "OpenHD X20 old")
+const updates = context.normalise(igor, "en_US", "update")
+assert.strictEqual(updates.length, 1)
+assert.strictEqual(updates[0].subitems[0].subitems[0].name, "Update")
+
 console.log("catalog tests passed")

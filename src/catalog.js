@@ -4,6 +4,10 @@
  * The remote catalog is data, not UI configuration.  New catalogs may be a
  * bare array or expose an `images` array.  `os_list` and nested `subitems`
  * remain supported so an old release asset can be used as a fallback.
+ *
+ * Igor's catalog (/api/imagewriter/catalog) names manufacturer, board and
+ * channel of every image and lists its devices in order; those fields win.
+ * Guessing from names is only the fallback for older lists.
  */
 
 function _copy(source) {
@@ -126,6 +130,48 @@ function _hardware(entry) {
              board: "other", boardName: "Other boards", boardOrder: 90, icon: "icons/manufacturers/more-mono.svg" }
 }
 
+var _MANUFACTURERS = {
+    "openhd": { order: 10, icon: "icons/manufacturers/openhd-mono.svg" },
+    "raspberry-pi": { order: 20, icon: "icons/manufacturers/raspberrypi-mono.svg" },
+    "radxa": { order: 30, icon: "icons/manufacturers/radxa-mono.svg" },
+    "luckfox": { order: 40, icon: "icons/manufacturers/luckfox-mono.svg" },
+    "orange-pi": { order: 50, icon: "icons/manufacturers/orangepi-mono.svg" },
+    "orqa": { order: 60, icon: "icons/manufacturers/orqa-mono.svg" },
+    "uxv": { order: 70, icon: "icons/manufacturers/uxv-mono.svg" },
+    "x86": { order: 80, icon: "icons/manufacturers/x86-mono.svg" }
+}
+
+/* Hardware as the catalog states it, or null when it does not. */
+function _stated(entry, devices) {
+    var manufacturer = String(entry.manufacturer || "")
+    var board = String(entry.platform || entry.device || "")
+    if (!manufacturer || !board || !entry.board_name)
+        return null
+    var known = _MANUFACTURERS[manufacturer] || { order: 900, icon: "icons/manufacturers/more-mono.svg" }
+    var position = devices && devices.hasOwnProperty(board) ? devices[board] : 90
+    return { manufacturer: manufacturer, manufacturerName: String(entry.manufacturer_name || manufacturer),
+             manufacturerOrder: known.order, board: board, boardName: String(entry.board_name),
+             boardOrder: position, icon: known.icon }
+}
+
+/* Position of each device in Igor's list, by slug */
+function _devicePositions(document) {
+    if (!document || !_isArray(document.devices))
+        return null
+    var result = {}
+    for (var i = 0; i < document.devices.length; ++i) {
+        var device = document.devices[i]
+        if (device && device.slug)
+            result[device.slug] = typeof device.position === "number" ? device.position : i
+    }
+    return result
+}
+
+/* Entries without a kind are images; update packages are only offered where asked for. */
+function _isKind(entry, kind) {
+    return !entry.kind || String(entry.kind).toLowerCase() === kind
+}
+
 function _channel(entry) {
     var explicit = String(entry.channel || entry.stream || entry.release_channel || "").toLowerCase()
     if (explicit === "dev" || explicit === "development" || explicit === "nightly" ||
@@ -223,7 +269,7 @@ function _collectImages(list, context, result) {
     }
 }
 
-function _normaliseFlat(list) {
+function _normaliseFlat(list, devices) {
     var manufacturers = {}
     var seen = {}
 
@@ -232,7 +278,7 @@ function _normaliseFlat(list) {
         if (!image.url)
             continue
 
-        var hardware = _hardware(image)
+        var hardware = _stated(image, devices) || _hardware(image)
         var channel = _channel(image)
         var duplicateKey = String(image.url).toLowerCase()
         if (seen[duplicateKey])
@@ -318,7 +364,7 @@ function _selectedList(document, localeName) {
     return _isArray(document.os_list) ? document.os_list : null
 }
 
-function normalise(document, localeName) {
+function normalise(document, localeName, kind) {
     var list = _selectedList(document, localeName)
     if (!_isArray(list))
         return null
@@ -326,9 +372,11 @@ function normalise(document, localeName) {
     if (_containsExternalList(list))
         return _legacyFallback(list)
 
+    var wanted = String(kind || "image").toLowerCase()
     var images = []
     _collectImages(list, "", images)
-    return _normaliseFlat(images)
+    images = images.filter(function(image) { return _isKind(image, wanted) })
+    return _normaliseFlat(images, _devicePositions(document))
 }
 
 function flattenSubitems(list) {

@@ -417,6 +417,9 @@ Rectangle {
         property int githubDevRequestId: 0
         readonly property bool fleetControlSignedIn:
             mainWindow ? mainWindow.fleetControlSignedIn : false
+        /* Name of the invited tester, from Igor's catalog; testing and nightly builds are shown then */
+        property string igorTester: imageWriter.getValue("igor_tester_name")
+        readonly property bool developerAccess: fleetControlSignedIn || igorTester.length > 0
 
         readonly property string githubArtifactsApi:
             "https://openhd.tech/api/imagewriter/dev-images"
@@ -619,9 +622,15 @@ Rectangle {
             }
         }
 
+        onDeveloperAccessChanged: {
+            if (!developerAccess)
+                activeTab = 0
+        }
+
         onFleetControlSignedInChanged: {
             if (!fleetControlSignedIn) {
-                activeTab = 0
+                if (!developerAccess)
+                    activeTab = 0
                 osswipeview.currentIndex = 0
                 imageCatalog.categorySelected = ""
                 githubDevRequestId++
@@ -825,11 +834,11 @@ Rectangle {
                         ]
 
                         delegate: Item {
-                            width: index === 1 && !imageSelectionPage.fleetControlSignedIn
+                            width: index === 1 && !imageSelectionPage.developerAccess
                                    ? 0
-                                   : releaseTabs.width / (imageSelectionPage.fleetControlSignedIn ? 3 : 2)
+                                   : releaseTabs.width / (imageSelectionPage.developerAccess ? 3 : 2)
                             height: releaseTabs.height
-                            visible: index !== 1 || imageSelectionPage.fleetControlSignedIn
+                            visible: index !== 1 || imageSelectionPage.developerAccess
 
                             Rectangle {
                                 anchors.fill: parent
@@ -1404,7 +1413,7 @@ Rectangle {
                 activeTab: imageSelectionPage.activeTab
                 mainItemCount: imageSelectionPage.mainItemCount
                 sourceCount: imageSelectionPage.sourceCount
-                includeDevelopment: imageSelectionPage.fleetControlSignedIn
+                includeDevelopment: imageSelectionPage.developerAccess
                 catalogLoading: imageSelectionPage.officialCatalogLoading
                 developerLoading: imageSelectionPage.githubDevLoading
                 developerError: imageSelectionPage.githubDevError
@@ -2171,7 +2180,7 @@ Rectangle {
             PartitionSizeCard {
                 Layout.fillWidth: true
                 visible: !recordingCardPopup.prepared && recordingCardPopup.maximumMiB >= 64
-                title: qsTr("Recordings · FAT32")
+                title: qsTr("Recordings Â· FAT32")
                 sizeText: qsTr("%1 MiB").arg(recordingCardPopup.partitionMiB)
                 editable: true
                 controls: RowLayout {
@@ -2397,7 +2406,7 @@ Rectangle {
     }
 
     /* Utility functions */
-    function httpRequest(url, callback, errorCallback) {
+    function httpRequest(url, callback, errorCallback, headers) {
         var xhr = new XMLHttpRequest();
         xhr.timeout = 5000
         xhr.onreadystatechange = (function(x) {
@@ -2419,6 +2428,8 @@ Rectangle {
             }
         })(xhr)
         xhr.open("GET", url)
+        for (var name in headers || {})
+            xhr.setRequestHeader(name, headers[name])
         xhr.send()
     }
 
@@ -2750,11 +2761,43 @@ Rectangle {
         }
     }
 
+    /* Removes what the official catalog added, keeps FleetControl images and the two utility entries */
+    function clearOfficialImages() {
+        for (var i = osmodel.count - 3; i >= 0; --i) {
+            if (String(osmodel.get(i).catalog_source || "") !== "fleetcontrol")
+                osmodel.remove(i)
+        }
+    }
+
+    /* Igor says who the tester is; a token it no longer knows was withdrawn.
+       Returns false then: forgetting the token loads the list again. */
+    function takeTester(o, token) {
+        if (!("tester" in o))
+            return true
+        if (token && !o.tester) {
+            imageWriter.setSetting("igor_tester_token", "")
+            imageWriter.setSetting("igor_tester_name", "")
+            imageSelectionPage.igorTester = ""
+            onError(qsTr("Your tester invitation is no longer valid, so only released images are shown. Ask the OpenHD team for a new one."))
+            return false
+        }
+        imageSelectionPage.igorTester = o.tester ? String(o.tester.name || "") : ""
+        return true
+    }
+
     function fetchOSlist() {
         imageSelectionPage.officialCatalogLoading = true
-        httpRequest(imageWriter.constantOsListUrl(), function (x) {
+        var token = imageWriter.getValue("igor_tester_token")
+        var headers = token ? { "X-Igor-Tester": token } : {}
+        var failed = function() {
+            imageSelectionPage.officialCatalogLoading = false
+            onError(qsTr("Error downloading OS list from Internet"))
+        }
+        var loaded = function (x) {
             imageSelectionPage.officialCatalogLoading = false
             var o = JSON.parse(x.responseText)
+            if (!takeTester(o, token))
+                return
             var oslist = oslistFromJson(o)
             if (oslist === false)
                 return
@@ -2784,10 +2827,27 @@ Rectangle {
                     }
                 }
             }
-        }, function() {
-            imageSelectionPage.officialCatalogLoading = false
-            onError(qsTr("Error downloading OS list from Internet"))
-        })
+        }
+        httpRequest(imageWriter.constantOsListUrl(), loaded, function() {
+            var fallback = imageWriter.fallbackOsListUrl().toString()
+            if (fallback)
+                httpRequest(fallback, loaded, failed)
+            else
+                failed()
+        }, headers)
+    }
+
+    Connections {
+        target: imageWriter
+        function onSettingChanged(key, value) {
+            if (key !== "igor_tester_token")
+                return
+            imageSelectionPage.activeTab = 0
+            osswipeview.currentIndex = 0
+            imageCatalog.categorySelected = ""
+            clearOfficialImages()
+            fetchOSlist()
+        }
     }
 
     Timer {

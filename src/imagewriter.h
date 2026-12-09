@@ -112,6 +112,10 @@ public:
 
     /* Function to return OS list URL */
     Q_INVOKABLE QUrl constantOsListUrl() const;
+    /* The older list to try when the default catalog cannot be loaded; empty for a custom repository */
+    Q_INVOKABLE QUrl fallbackOsListUrl() const;
+    /* Address of Igor, taken from the repository when it is an Igor catalog */
+    Q_INVOKABLE QString igorUrl() const;
 
     /* Function to return version */
     Q_INVOKABLE QString constantVersion() const;
@@ -192,7 +196,7 @@ public:
     Q_INVOKABLE QString getCurrentKeyboard();
     Q_INVOKABLE void changeLanguage(const QString &newLanguageName);
     Q_INVOKABLE void changeKeyboard(const QString &newKeymapLayout);
-    Q_INVOKABLE bool customRepo();
+    Q_INVOKABLE bool customRepo() const;
 
     void replaceTranslator(QTranslator *trans);
     QString detectPiKeyboard();

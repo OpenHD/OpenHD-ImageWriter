@@ -224,7 +224,7 @@ int main(int argc, char *argv[])
         }
         else if (args[i] == "--help")
         {
-            cerr << args[0] << " [--debug] [--version] [--repo <repository URL>] [--qm <custom qm translation file>] [--disable-telemetry] [<image file to write>]" << endl;
+            cerr << args[0] << " [--debug] [--version] [--repo <repository URL>] [--qm <custom qm translation file>] [<image file to write>]" << endl;
             cerr << "-OR- " << args[0] << " --cli [--disable-verify] [--sha256 <expected hash>] [--debug] [--quiet] <image file to write> <destination drive device>" << endl;
             return 0;
         }
@@ -234,17 +234,9 @@ int main(int argc, char *argv[])
             cerr << "Repository: " << imageWriter.constantOsListUrl().toString() << endl;
             return 0;
         }
-        else if (args[i] == "--disable-telemetry")
+        else if (args[i] == "--disable-telemetry" || args[i] == "--enable-telemetry")
         {
-            cerr << "Disabled telemetry" << endl;
-            settings.setValue("telemetry", false);
-            settings.sync();
-        }
-        else if (args[i] == "--enable-telemetry")
-        {
-            cerr << "Using default telemetry setting" << endl;
-            settings.remove("telemetry");
-            settings.sync();
+            /* Nothing is sent any more; accepted so existing scripts keep working */
         }
         else
         {
