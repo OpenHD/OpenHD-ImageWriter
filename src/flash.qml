@@ -1414,6 +1414,7 @@ Rectangle {
                 mainItemCount: imageSelectionPage.mainItemCount
                 sourceCount: imageSelectionPage.sourceCount
                 includeDevelopment: imageSelectionPage.developerAccess
+                recordingCardPreparationAvailable: !imageWriter.isEmbeddedMode()
                 catalogLoading: imageSelectionPage.officialCatalogLoading
                 developerLoading: imageSelectionPage.githubDevLoading
                 developerError: imageSelectionPage.githubDevError
@@ -2108,6 +2109,7 @@ Rectangle {
         objectName: "recordingCardPopup"
         property bool busy: false
         property bool prepared: false
+        property bool afterFlash: false
         readonly property double cardBytes: recordingCardChoice.selectedCard
                                              ? Number(recordingCardChoice.selectedCard.sizeBytes) : 0
         readonly property int maximumMiB: Math.max(0, Math.floor(
@@ -2137,7 +2139,8 @@ Rectangle {
 
             Label {
                 Layout.fillWidth: true
-                text: recordingCardPopup.prepared ? qsTr("Recording card ready") : qsTr("Luckfox NAND flash complete")
+                text: recordingCardPopup.prepared ? qsTr("Recording card ready") :
+                      recordingCardPopup.afterFlash ? qsTr("Luckfox NAND flash complete") : qsTr("Prepare recording card")
                 color: "#f3f7fa"
                 font.pixelSize: 19
                 font.bold: true
@@ -2263,7 +2266,8 @@ Rectangle {
                 }
 
                 ModernActionButton {
-                    text: recordingCardPopup.prepared ? qsTr("Done") : qsTr("Skip")
+                    text: recordingCardPopup.prepared ? qsTr("Done") :
+                          recordingCardPopup.afterFlash ? qsTr("Skip") : qsTr("Cancel")
                     enabled: !recordingCardPopup.busy
                     onClicked: recordingCardPopup.close()
                 }
@@ -2624,10 +2628,7 @@ Rectangle {
         if (offerRecordingCard && setupRecordingCardAfterFlash && !imageWriter.isEmbeddedMode()) {
             resetWorkflowAfterSuccess()
             resetWriteButton()
-            recordingCardPopup.failure = ""
-            recordingCardPopup.prepared = false
-            imageWriter.startDriveListPolling()
-            recordingCardPopup.open()
+            openRecordingCardPreparation(true)
             return
         }
 
@@ -2873,8 +2874,20 @@ Rectangle {
         return m
     }
 
+    function openRecordingCardPreparation(afterFlash) {
+        recordingCardPopup.afterFlash = afterFlash
+        recordingCardPopup.failure = ""
+        recordingCardPopup.prepared = false
+        imageWriter.startDriveListPolling()
+        recordingCardPopup.open()
+    }
+
     function selectOSitem(d, selectFirstSubitem)
     {
+        if (d.url === "internal://recording-card") {
+            openRecordingCardPreparation(false)
+            return
+        }
         if (typeof(d.subitems_json) == "string" && d.subitems_json !== "") {
             var m = newSublist()
             var subitems = JSON.parse(d.subitems_json)

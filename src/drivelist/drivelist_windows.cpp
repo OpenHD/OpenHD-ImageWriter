@@ -354,8 +354,12 @@ std::vector<DeviceDescriptor> ListStorageDevices()
         device.isUAS = enumeratorUpper == "UASPSTOR" ||
                        (device.busType == "USB" && enumeratorUpper == "SCSI");
         device.isUASNull = false;
+        // The Realtek PCIe SD reader exposes the card as a SCSI disk.
+        const bool realtekPcieCard = enumeratorUpper == "PCISTOR" &&
+            device.hasRemovableMedia && containsAny(hardwareId, {L"RSPCIESTOR\\GenDisk"});
         device.isCard = device.busType == "SD" ||
-                        (device.busType == "MMC" && device.hasRemovableMedia);
+                        (device.busType == "MMC" && device.hasRemovableMedia) ||
+                        realtekPcieCard;
         device.isSCSI = !device.isUSB &&
                         (device.busType == "SCSI" || device.busType == "SAS");
         device.isVirtual = device.isVirtual || device.busType == "VIRTUAL" ||
