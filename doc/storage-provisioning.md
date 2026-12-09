@@ -31,6 +31,8 @@ optional recording microSD card in the computer's card reader. The user selects
 the card and confirms erasing it, or skips the step. The formatter creates a
 FAT volume labelled `RECORDINGS`. Insert the card before powering on the Luckfox.
 The NAND image's startup script mounts the labelled partition at `/Video`.
+To prepare a card for an already flashed board, open **Local Images** and
+select **Prepare recording card**. Choose the partition size before formatting.
 
 ImageBuilder no longer emits resize.txt triggers, including during updates, and
 its shrink helper cannot inject a first-boot resizing rc.local. Legacy SysUtils
