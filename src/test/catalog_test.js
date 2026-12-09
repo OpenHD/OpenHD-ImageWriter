@@ -105,3 +105,27 @@ assert.strictEqual(updates.length, 1)
 assert.strictEqual(updates[0].subitems[0].subitems[0].name, "Update")
 
 console.log("catalog tests passed")
+
+// Igor decides order, name, text and icon of manufacturers; unknown icons fall back to the built-in "more"
+const igorMakers = context.normalise({
+    manufacturers: [
+        { slug: "radxa", name: "Radxa boards", description: "ROCK and ZERO", icon: "radxa", position: 5 },
+        { slug: "openhd", name: "OpenHD Hardware", description: "X20", icon: "../../evil", position: 10 },
+        { slug: "acme", name: "ACME", description: "", icon: "more", position: 7 }
+    ],
+    devices: [{ slug: "x20", position: 10 }, { slug: "rock5b", position: 20 }, { slug: "anvil", position: 10 }],
+    images: [
+        { name: "X20", device: "x20", platform: "x20", board_name: "X20", manufacturer: "openhd", manufacturer_name: "OpenHD Hardware", channel: "stable", url: "https://example/a" },
+        { name: "Rock", device: "rock5b", platform: "rock5b", board_name: "ROCK 5B", manufacturer: "radxa", manufacturer_name: "Radxa", channel: "stable", url: "https://example/b" },
+        { name: "Anvil", device: "anvil", platform: "anvil", board_name: "Anvil", manufacturer: "acme", manufacturer_name: "ACME", channel: "stable", url: "https://example/c" },
+        { name: "Mesh", device: "x20", platform: "x20", board_name: "X20", manufacturer: "openhd", channel: "development", branch: "feature/mesh", url: "https://example/d" },
+        { name: "Main", device: "x20", platform: "x20", board_name: "X20", manufacturer: "openhd", channel: "development", branch: "dev-release", url: "https://example/e" }
+    ]
+}, "en_US")
+assert.deepStrictEqual(Array.from(igorMakers.filter(g => g.channel === "stable"), g => g.name), ["Radxa boards", "ACME", "OpenHD Hardware"])
+assert.strictEqual(igorMakers[0].description, "ROCK and ZERO")
+assert.strictEqual(igorMakers[2].icon, "icons/manufacturers/more-mono.svg")
+const dev = igorMakers.find(g => g.channel === "development").subitems[0].subitems
+assert.strictEqual(dev.find(i => i.name === "Mesh").description, "Branch feature/mesh")
+assert.strictEqual(dev.find(i => i.name === "Main").description || "", "")
+console.log("catalog from Igor: ok")
