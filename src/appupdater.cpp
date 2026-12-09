@@ -129,7 +129,13 @@ void AppUpdater::check(const QString &igorUrl, const QString &token, const QStri
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (status == 404) { setState(QStringLiteral("current")); return; } // nothing released yet
         if (reply->error() != QNetworkReply::NoError) { setState(QStringLiteral("failed"), reply->errorString()); return; }
-        if (!take(reply->readAll(), currentVersion()))
+        const QByteArray body = reply->readAll();
+        QJsonParseError parsed;
+        if (QJsonDocument::fromJson(body, &parsed).isNull() || parsed.error != QJsonParseError::NoError) {
+            setState(QStringLiteral("failed"), tr("Igor's answer could not be read."));
+            return;
+        }
+        if (!take(body, currentVersion()))
             setState(QStringLiteral("current"));
     });
 }

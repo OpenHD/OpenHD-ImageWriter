@@ -180,6 +180,8 @@ public:
     Q_INVOKABLE bool hasOpenHdSettingsCard() const;
     Q_INVOKABLE QVariantMap openHdSettingsDevice() const;
     Q_INVOKABLE bool isWriting() const;
+    /* Writing, or sending an update to a device: nothing may quit the ImageWriter now */
+    bool isBusy() const;
 
     Q_INVOKABLE bool getBoolSetting(const QString &key);
     Q_INVOKABLE QString getValue(const QString &key);

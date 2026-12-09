@@ -411,6 +411,11 @@ QVariantMap ImageWriter::openHdSettingsDevice() const
     return OpenHDStorageService::settingsDevice();
 }
 
+bool ImageWriter::isBusy() const
+{
+    return isWriting() || (_updateThread && _updateThread->isRunning());
+}
+
 bool ImageWriter::isWriting() const
 {
     return _recordingCardThread ||

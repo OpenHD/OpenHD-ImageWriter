@@ -115,6 +115,12 @@ int main(int argc, char **argv)
     windows.download();
     ok(windows.state() == "ready", "a new check or download waits until the checked one is installed or dropped");
 
+    OneFile broken; broken.body = "<html>not json</html>";
+    AppUpdater confused; confused.setPlatform("imagewriter-windows");
+    confused.check(QStringLiteral("http://127.0.0.1:%1").arg(broken.serverPort()), QString(), "stable");
+    waitFor(confused, {"current", "failed", "available"});
+    ok(confused.state() == "failed", "an answer that is not JSON is a failure, not 'newest version'");
+
     AppUpdater plain; plain.setPlatform("imagewriter-windows");
     plain.check(QStringLiteral("http://igor.example"), QString(), "stable");
     ok(plain.state() == "failed", "update answers are only taken over https (or from this computer)");

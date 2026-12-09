@@ -902,6 +902,12 @@ ApplicationWindow {
     function checkForUpdate(byUser) {
         if (embeddedMode)
             return
+        // Already downloaded and checked: show it again instead of asking anew
+        if (appUpdater.state === "ready") {
+            if (byUser)
+                updatePopup.open()
+            return
+        }
         updateAskedByUser = byUser
         var token = imageWriter.testerTokenFor(imageWriter.igorUrl())
         // Testing and development need an invitation; without one Igor answers for stable anyway

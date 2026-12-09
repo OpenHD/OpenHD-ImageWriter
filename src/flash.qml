@@ -2418,7 +2418,7 @@ Rectangle {
             if (errorCallback)
                 errorCallback(xhr)
             else
-                onError(qsTr("Error downloading OS list from Internet"))
+                onCatalogError(qsTr("Error downloading OS list from Internet"))
         })
         xhr.onreadystatechange = (function(x) {
             return function() {
@@ -2436,7 +2436,7 @@ Rectangle {
                         if (errorCallback)
                             errorCallback(x)
                         else
-                            onError(qsTr("Error downloading OS list from Internet"))
+                            onCatalogError(qsTr("Error downloading OS list from Internet"))
                     }
                 }
             }
@@ -2583,6 +2583,22 @@ Rectangle {
         selectingImage = true
         selectingTarget = false
         reviewingOperation = false
+    }
+
+    /* The image list could not be loaded: says so, but never touches a write that is running meanwhile */
+    function onCatalogError(msg) {
+        if (isFlashing) {
+            console.log("[Catalog] " + msg)
+            return
+        }
+        msgpopup.title = qsTr("Error")
+        msgpopup.text = msg
+        msgpopup.retryRequiresTarget = false
+        msgpopup.continueButton = true
+        msgpopup.retryButton = false
+        msgpopup.resetButton = false
+        msgpopup.showCloseIcon = true
+        msgpopup.openPopup()
     }
 
     function onError(msg) {
@@ -2790,7 +2806,7 @@ Rectangle {
             imageWriter.setSetting("igor_tester_token", "")
             imageWriter.setSetting("igor_tester_name", "")
             imageSelectionPage.igorTester = ""
-            onError(qsTr("Your tester invitation is no longer valid, so only released images are shown. Ask the OpenHD team for a new one."))
+            onCatalogError(qsTr("Your tester invitation is no longer valid, so only released images are shown. Ask the OpenHD team for a new one."))
             return false
         }
         imageSelectionPage.igorTester = o.tester ? String(o.tester.name || "") : ""
@@ -2810,7 +2826,7 @@ Rectangle {
             if (request !== catalogRequest)
                 return
             imageSelectionPage.officialCatalogLoading = false
-            onError(qsTr("Error downloading OS list from Internet"))
+            onCatalogError(qsTr("Error downloading OS list from Internet"))
         }
         var loaded = function (x) {
             if (request !== catalogRequest)
