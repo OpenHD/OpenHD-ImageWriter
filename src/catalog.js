@@ -4,6 +4,10 @@
  * The remote catalog is data, not UI configuration.  New catalogs may be a
  * bare array or expose an `images` array.  `os_list` and nested `subitems`
  * remain supported so an old release asset can be used as a fallback.
+ *
+ * Igor's catalog (/api/imagewriter/catalog) names manufacturer, board and
+ * channel of every image and lists its devices in order; those fields win.
+ * Guessing from names is only the fallback for older lists.
  */
 
 function _copy(source) {
@@ -126,6 +130,69 @@ function _hardware(entry) {
              board: "other", boardName: "Other boards", boardOrder: 90, icon: "icons/manufacturers/more-mono.svg" }
 }
 
+var _MANUFACTURERS = {
+    "openhd": { order: 10, icon: "icons/manufacturers/openhd-mono.svg" },
+    "raspberry-pi": { order: 20, icon: "icons/manufacturers/raspberrypi-mono.svg" },
+    "radxa": { order: 30, icon: "icons/manufacturers/radxa-mono.svg" },
+    "luckfox": { order: 40, icon: "icons/manufacturers/luckfox-mono.svg" },
+    "orange-pi": { order: 50, icon: "icons/manufacturers/orangepi-mono.svg" },
+    "orqa": { order: 60, icon: "icons/manufacturers/orqa-mono.svg" },
+    "uxv": { order: 70, icon: "icons/manufacturers/uxv-mono.svg" },
+    "x86": { order: 80, icon: "icons/manufacturers/x86-mono.svg" }
+}
+
+/* Icons built into the ImageWriter; Igor names one of them, never a file or address. */
+var _ICONS = ["openhd", "raspberrypi", "radxa", "luckfox", "orangepi", "orqa", "uxv", "x86", "more"]
+
+/* Manufacturers as Igor lists them (order, name, text, icon), by slug; null for older catalogs. */
+function _makers(document) {
+    if (!document || !_isArray(document.manufacturers))
+        return null
+    var result = {}
+    for (var i = 0; i < document.manufacturers.length; ++i) {
+        var m = document.manufacturers[i]
+        if (!m || !m.slug)
+            continue
+        var icon = _ICONS.indexOf(String(m.icon)) >= 0 ? String(m.icon) : "more"
+        result[m.slug] = { name: String(m.name || m.slug), description: String(m.description || ""),
+                           order: typeof m.position === "number" ? m.position : 900,
+                           icon: "icons/manufacturers/" + icon + "-mono.svg" }
+    }
+    return result
+}
+
+/* Hardware as the catalog states it, or null when it does not. */
+function _stated(entry, devices, makers) {
+    var manufacturer = String(entry.manufacturer || "")
+    var board = String(entry.platform || entry.device || "")
+    if (!manufacturer || !board || !entry.board_name)
+        return null
+    var known = (makers && makers[manufacturer]) || _MANUFACTURERS[manufacturer] || { order: 900, icon: "icons/manufacturers/more-mono.svg" }
+    var position = devices && devices.hasOwnProperty(board) ? devices[board] : 90
+    return { manufacturer: manufacturer, manufacturerName: String((makers && makers[manufacturer] && makers[manufacturer].name) || entry.manufacturer_name || manufacturer),
+             manufacturerOrder: known.order, board: board, boardName: String(entry.board_name),
+             boardOrder: position, icon: known.icon,
+             manufacturerDescription: makers && makers[manufacturer] ? makers[manufacturer].description : null }
+}
+
+/* Position of each device in Igor's list, by slug */
+function _devicePositions(document) {
+    if (!document || !_isArray(document.devices))
+        return null
+    var result = {}
+    for (var i = 0; i < document.devices.length; ++i) {
+        var device = document.devices[i]
+        if (device && device.slug)
+            result[device.slug] = typeof device.position === "number" ? device.position : i
+    }
+    return result
+}
+
+/* Entries without a kind are images; update packages are only offered where asked for. */
+function _isKind(entry, kind) {
+    return String(entry.kind || "image").toLowerCase() === kind
+}
+
 function _channel(entry) {
     var explicit = String(entry.channel || entry.stream || entry.release_channel || "").toLowerCase()
     if (explicit === "dev" || explicit === "development" || explicit === "nightly" ||
@@ -223,7 +290,7 @@ function _collectImages(list, context, result) {
     }
 }
 
-function _normaliseFlat(list) {
+function _normaliseFlat(list, devices, makers) {
     var manufacturers = {}
     var seen = {}
 
@@ -232,13 +299,16 @@ function _normaliseFlat(list) {
         if (!image.url)
             continue
 
-        var hardware = _hardware(image)
+        var hardware = _stated(image, devices, makers) || _hardware(image)
         var channel = _channel(image)
         var duplicateKey = String(image.url).toLowerCase()
         if (seen[duplicateKey])
             continue
         seen[duplicateKey] = true
 
+        // Dev builds can come from several branches; the main one needs no mention
+        if (channel === "development" && image.branch && image.branch !== "dev-release" && image.branch !== "main")
+            image.description = "Branch " + String(image.branch) + (image.description ? " · " + String(image.description) : "")
         image.manufacturer = hardware.manufacturer
         image.platform = hardware.board
         image.channel = channel
@@ -251,7 +321,8 @@ function _normaliseFlat(list) {
                 name: hardware.manufacturerName,
                 description: channel === "development"
                              ? "Development images for " + hardware.manufacturerName
-                             : _manufacturerDescription(hardware.manufacturer),
+                             : (hardware.manufacturerDescription !== null && hardware.manufacturerDescription !== undefined
+                                ? hardware.manufacturerDescription : _manufacturerDescription(hardware.manufacturer)),
                 icon: hardware.icon,
                 url: "",
                 channel: channel,
@@ -318,7 +389,7 @@ function _selectedList(document, localeName) {
     return _isArray(document.os_list) ? document.os_list : null
 }
 
-function normalise(document, localeName) {
+function normalise(document, localeName, kind) {
     var list = _selectedList(document, localeName)
     if (!_isArray(list))
         return null
@@ -326,9 +397,11 @@ function normalise(document, localeName) {
     if (_containsExternalList(list))
         return _legacyFallback(list)
 
+    var wanted = String(kind || "image").toLowerCase()
     var images = []
     _collectImages(list, "", images)
-    return _normaliseFlat(images)
+    images = images.filter(function(image) { return _isKind(image, wanted) })
+    return _normaliseFlat(images, _devicePositions(document), _makers(document))
 }
 
 function flattenSubitems(list) {

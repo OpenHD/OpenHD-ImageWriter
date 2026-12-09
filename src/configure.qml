@@ -307,6 +307,24 @@ ImButton {
                             Layout.preferredWidth: (parent.width - parent.columnSpacing) / parent.columns
                             Layout.preferredHeight: 220
                         }
+
+                        TesterSettingsSection {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.preferredWidth: (parent.width - parent.columnSpacing) / parent.columns
+                            Layout.preferredHeight: Math.max(220, implicitHeight)
+                        }
+
+                        UpdateSettingsSection {
+                            onCheckRequested: {
+                                if (mainWindow && mainWindow.checkForUpdate)
+                                    mainWindow.checkForUpdate(true)
+                            }
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.preferredWidth: (parent.width - parent.columnSpacing) / parent.columns
+                            Layout.preferredHeight: Math.max(220, implicitHeight)
+                        }
                     }
                 }
             }

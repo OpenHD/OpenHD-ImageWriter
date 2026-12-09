@@ -97,4 +97,8 @@ if(NODE_EXECUTABLE)
         COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/camera_defaults_test.js")
     add_test(NAME openhd_initial_settings_profiles
         COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/fleet_profiles_test.js")
+    add_test(NAME openhd_image_catalog
+        COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/catalog_test.js")
+    add_test(NAME openhd_fleetcontrol_catalog
+        COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/fleetcontrol_catalog_test.js")
 endif()

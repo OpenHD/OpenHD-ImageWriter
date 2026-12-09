@@ -417,6 +417,9 @@ Rectangle {
         property int githubDevRequestId: 0
         readonly property bool fleetControlSignedIn:
             mainWindow ? mainWindow.fleetControlSignedIn : false
+        /* Name of the invited tester, from Igor's catalog; testing and nightly builds are shown then */
+        property string igorTester: imageWriter.getValue("igor_tester_name")
+        readonly property bool developerAccess: fleetControlSignedIn || igorTester.length > 0
 
         readonly property string githubArtifactsApi:
             "https://openhd.tech/api/imagewriter/dev-images"
@@ -619,9 +622,15 @@ Rectangle {
             }
         }
 
+        onDeveloperAccessChanged: {
+            if (!developerAccess)
+                activeTab = 0
+        }
+
         onFleetControlSignedInChanged: {
             if (!fleetControlSignedIn) {
-                activeTab = 0
+                if (!developerAccess)
+                    activeTab = 0
                 osswipeview.currentIndex = 0
                 imageCatalog.categorySelected = ""
                 githubDevRequestId++
@@ -825,11 +834,11 @@ Rectangle {
                         ]
 
                         delegate: Item {
-                            width: index === 1 && !imageSelectionPage.fleetControlSignedIn
+                            width: index === 1 && !imageSelectionPage.developerAccess
                                    ? 0
-                                   : releaseTabs.width / (imageSelectionPage.fleetControlSignedIn ? 3 : 2)
+                                   : releaseTabs.width / (imageSelectionPage.developerAccess ? 3 : 2)
                             height: releaseTabs.height
-                            visible: index !== 1 || imageSelectionPage.fleetControlSignedIn
+                            visible: index !== 1 || imageSelectionPage.developerAccess
 
                             Rectangle {
                                 anchors.fill: parent
@@ -1404,7 +1413,7 @@ Rectangle {
                 activeTab: imageSelectionPage.activeTab
                 mainItemCount: imageSelectionPage.mainItemCount
                 sourceCount: imageSelectionPage.sourceCount
-                includeDevelopment: imageSelectionPage.fleetControlSignedIn
+                includeDevelopment: imageSelectionPage.developerAccess
                 recordingCardPreparationAvailable: !imageWriter.isEmbeddedMode()
                 catalogLoading: imageSelectionPage.officialCatalogLoading
                 developerLoading: imageSelectionPage.githubDevLoading
@@ -2174,7 +2183,7 @@ Rectangle {
             PartitionSizeCard {
                 Layout.fillWidth: true
                 visible: !recordingCardPopup.prepared && recordingCardPopup.maximumMiB >= 64
-                title: qsTr("Recordings · FAT32")
+                title: qsTr("Recordings Â· FAT32")
                 sizeText: qsTr("%1 MiB").arg(recordingCardPopup.partitionMiB)
                 editable: true
                 controls: RowLayout {
@@ -2333,18 +2342,6 @@ Rectangle {
         }
     }
 
-    MsgPopup {
-        id: updatepopup
-        continueButton: false
-        yesButton: true
-        noButton: true
-        property url url
-        title: qsTr("Update available")
-        text: qsTr("There is a newer version of the ImageWriter is available.<br>Would you like to visit the website to download it?")
-        onYes: {
-            Qt.openUrlExternally(url)
-        }
-    }
 
     ImageOptionsPage {
         id: optionsPage
@@ -2401,13 +2398,35 @@ Rectangle {
     }
 
     /* Utility functions */
-    function httpRequest(url, callback, errorCallback) {
+    /* Qt 5.15's XMLHttpRequest has no timeout of its own: a request without an answer is aborted after 15 s,
+       which counts as a failure (so the fallback list is tried) */
+    Component {
+        id: requestDeadline
+        Timer { interval: 15000 }
+    }
+
+    function httpRequest(url, callback, errorCallback, headers) {
         var xhr = new XMLHttpRequest();
-        xhr.timeout = 5000
+        var deadline = requestDeadline.createObject(window)
+        var finished = false
+        deadline.triggered.connect(function() {
+            if (finished)
+                return
+            finished = true
+            deadline.destroy()
+            xhr.abort()
+            if (errorCallback)
+                errorCallback(xhr)
+            else
+                onCatalogError(qsTr("Error downloading OS list from Internet"))
+        })
         xhr.onreadystatechange = (function(x) {
             return function() {
-                if (x.readyState === x.DONE)
+                if (x.readyState === x.DONE && !finished)
                 {
+                    finished = true
+                    deadline.stop()
+                    deadline.destroy()
                     if (x.status === 200)
                     {
                         callback(x)
@@ -2417,13 +2436,16 @@ Rectangle {
                         if (errorCallback)
                             errorCallback(x)
                         else
-                            onError(qsTr("Error downloading OS list from Internet"))
+                            onCatalogError(qsTr("Error downloading OS list from Internet"))
                     }
                 }
             }
         })(xhr)
         xhr.open("GET", url)
+        for (var name in headers || {})
+            xhr.setRequestHeader(name, headers[name])
         xhr.send()
+        deadline.start()
     }
 
     /* Slots for signals imagewrite emits */
@@ -2561,6 +2583,22 @@ Rectangle {
         selectingImage = true
         selectingTarget = false
         reviewingOperation = false
+    }
+
+    /* The image list could not be loaded: says so, but never touches a write that is running meanwhile */
+    function onCatalogError(msg) {
+        if (isFlashing) {
+            console.log("[Catalog] " + msg)
+            return
+        }
+        msgpopup.title = qsTr("Error")
+        msgpopup.text = msg
+        msgpopup.retryRequiresTarget = false
+        msgpopup.continueButton = true
+        msgpopup.retryButton = false
+        msgpopup.resetButton = false
+        msgpopup.showCloseIcon = true
+        msgpopup.openPopup()
     }
 
     function onError(msg) {
@@ -2751,11 +2789,52 @@ Rectangle {
         }
     }
 
+    /* Removes what the official catalog added, keeps FleetControl images and the two utility entries */
+    function clearOfficialImages() {
+        for (var i = osmodel.count - 3; i >= 0; --i) {
+            if (String(osmodel.get(i).catalog_source || "") !== "fleetcontrol")
+                osmodel.remove(i)
+        }
+    }
+
+    /* Igor says who the tester is; a token it no longer knows was withdrawn.
+       Returns false then: forgetting the token loads the list again. */
+    function takeTester(o, token) {
+        if (!("tester" in o))
+            return true
+        if (token && !o.tester) {
+            imageWriter.setSetting("igor_tester_token", "")
+            imageWriter.setSetting("igor_tester_name", "")
+            imageSelectionPage.igorTester = ""
+            onCatalogError(qsTr("Your tester invitation is no longer valid, so only released images are shown. Ask the OpenHD team for a new one."))
+            return false
+        }
+        imageSelectionPage.igorTester = o.tester ? String(o.tester.name || "") : ""
+        return true
+    }
+
+    /* Each load gets a number; answers of an earlier one (e.g. from before joining or leaving) are dropped */
+    property int catalogRequest: 0
+
     function fetchOSlist() {
         imageSelectionPage.officialCatalogLoading = true
-        httpRequest(imageWriter.constantOsListUrl(), function (x) {
+        var request = ++catalogRequest
+        // Only to the Igor that issued it, and only encrypted
+        var token = imageWriter.testerTokenFor(imageWriter.constantOsListUrl())
+        var headers = token ? { "X-Igor-Tester": token } : {}
+        var failed = function() {
+            if (request !== catalogRequest)
+                return
+            imageSelectionPage.officialCatalogLoading = false
+            onCatalogError(qsTr("Error downloading OS list from Internet"))
+        }
+        var loaded = function (x) {
+            if (request !== catalogRequest)
+                return
             imageSelectionPage.officialCatalogLoading = false
             var o = JSON.parse(x.responseText)
+            if (!takeTester(o, token))
+                return
             var oslist = oslistFromJson(o)
             if (oslist === false)
                 return
@@ -2765,12 +2844,7 @@ Rectangle {
 
             if ("imager" in o) {
                 var imager = o["imager"]
-                if (imageWriter.getBoolSetting("check_version") && "latest_version" in imager && "url" in imager) {
-                    if (!imageWriter.isEmbeddedMode() && imageWriter.isVersionNewer(imager["latest_version"])) {
-                        updatepopup.url = imager["url"]
-                        updatepopup.openPopup()
-                    }
-                }
+                // New versions of the ImageWriter itself: see checkForUpdate in main.qml
                 if ("default_os" in imager) {
                     selectNamedOS(imager["default_os"], osmodel)
                 }
@@ -2785,10 +2859,29 @@ Rectangle {
                     }
                 }
             }
-        }, function() {
-            imageSelectionPage.officialCatalogLoading = false
-            onError(qsTr("Error downloading OS list from Internet"))
-        })
+        }
+        httpRequest(imageWriter.constantOsListUrl(), loaded, function() {
+            var fallback = imageWriter.fallbackOsListUrl().toString()
+            if (request !== catalogRequest)
+                return
+            if (fallback)
+                httpRequest(fallback, loaded, failed) // GitHub's list: no token
+            else
+                failed()
+        }, headers)
+    }
+
+    Connections {
+        target: imageWriter
+        function onSettingChanged(key, value) {
+            if (key !== "igor_tester_token")
+                return
+            imageSelectionPage.activeTab = 0
+            osswipeview.currentIndex = 0
+            imageCatalog.categorySelected = ""
+            clearOfficialImages()
+            fetchOSlist()
+        }
     }
 
     Timer {

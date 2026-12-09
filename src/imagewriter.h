@@ -112,6 +112,16 @@ public:
 
     /* Function to return OS list URL */
     Q_INVOKABLE QUrl constantOsListUrl() const;
+    /* The older list to try when the default catalog cannot be loaded; empty for a custom repository */
+    Q_INVOKABLE QUrl fallbackOsListUrl() const;
+    /* Address of Igor, taken from the repository when it is an Igor catalog */
+    Q_INVOKABLE QString igorUrl() const;
+    /* scheme://host[:port] of a URL; what a tester token is bound to */
+    Q_INVOKABLE static QString originOf(const QUrl &url);
+    /* The tester token, if url belongs to the Igor that issued it and the way there is encrypted (or local); else empty */
+    Q_INVOKABLE QString testerTokenFor(const QUrl &url);
+    /* https, or this computer: the only ways a tester token may go */
+    Q_INVOKABLE static bool mayCarryToken(const QUrl &url);
 
     /* Function to return version */
     Q_INVOKABLE QString constantVersion() const;
@@ -170,6 +180,8 @@ public:
     Q_INVOKABLE bool hasOpenHdSettingsCard() const;
     Q_INVOKABLE QVariantMap openHdSettingsDevice() const;
     Q_INVOKABLE bool isWriting() const;
+    /* Writing, or sending an update to a device: nothing may quit the ImageWriter now */
+    bool isBusy() const;
 
     Q_INVOKABLE bool getBoolSetting(const QString &key);
     Q_INVOKABLE QString getValue(const QString &key);
@@ -192,7 +204,7 @@ public:
     Q_INVOKABLE QString getCurrentKeyboard();
     Q_INVOKABLE void changeLanguage(const QString &newLanguageName);
     Q_INVOKABLE void changeKeyboard(const QString &newKeymapLayout);
-    Q_INVOKABLE bool customRepo();
+    Q_INVOKABLE bool customRepo() const;
 
     void replaceTranslator(QTranslator *trans);
     QString detectPiKeyboard();

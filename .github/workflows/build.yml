@@ -258,6 +258,51 @@ jobs:
           name: OpenHDImageWriter-macOS-${{ matrix.arch }}
           path: src/build/OpenHDImageWriter-*-macOS-${{ matrix.arch }}.dmg
           if-no-files-found: error
+  # Every build of dev-release goes to Igor as a development version; it is moved to testing and released there.
+  # Needs the repository variable IGOR_URL and the secret IGOR_TOKEN (a CI token made in Igor).
+  igor:
+    name: Publish to Igor
+    needs: [ubuntu, windows, macos]
+    if: github.event_name == 'push' && github.ref_name == 'dev-release' && vars.IGOR_URL != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: OpenHD/Igor
+          ref: modernize
+          path: igor
+          sparse-checkout: ci
+      - uses: actions/download-artifact@v7
+        with:
+          path: built
+      - name: Publish
+        env:
+          IGOR_URL: ${{ vars.IGOR_URL }}
+          IGOR_TOKEN: ${{ secrets.IGOR_TOKEN }}
+          VERSION: 4.2.${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          args=()
+          add() { # platform file
+            [ -f "$2" ] || { echo "missing for $1: $2" >&2; return; }
+            args+=(--device "$1" "$2")
+          }
+          # The same .deb name for each Ubuntu release: Igor needs one name per file
+          for distro in noble jammy; do
+            for deb in "built/OpenHD Image Writer ($distro)"/openhdimagewriter_*_amd64.deb; do
+              [ -f "$deb" ] || continue
+              cp "$deb" "openhdimagewriter_${VERSION}_${distro}_amd64.deb"
+              add "imagewriter-ubuntu-$distro" "openhdimagewriter_${VERSION}_${distro}_amd64.deb"
+            done
+          done
+          for exe in built/OpenHDImageWriter-Build-Full-*/OpenHD-ImageWriter-*.exe; do add imagewriter-windows "$exe"; done
+          for dmg in built/OpenHDImageWriter-macOS-arm64/*.dmg; do add imagewriter-macos-arm64 "$dmg"; done
+          for dmg in built/OpenHDImageWriter-macOS-x86_64/*.dmg; do add imagewriter-macos-x64 "$dmg"; done
+          [ ${#args[@]} -gt 0 ] || { echo "nothing to publish" >&2; exit 1; }
+          bash igor/ci/igor-publish.sh --product imagewriter --channel nightly --version "$VERSION" "${args[@]}"
+
   backend-linux:
     runs-on: ubuntu-24.04
     steps:

@@ -4,6 +4,7 @@
  */
 
 #include "imagewriter.h"
+#include "appupdater.h"
 #include "diskformatter.h"
 #include "certificatevalidator.h"
 #include "openhdimagecustomizer.h"
@@ -13,7 +14,6 @@
 #include "dependencies/sha256crypt/sha256crypt.h"
 #include "driveformatthread.h"
 #include "localfileextractthread.h"
-#include "downloadstatstelemetry.h"
 #include "updateuploadthread.h"
 #include "rockchipflashthread.h"
 #include "rockchipdevice.h"
@@ -80,7 +80,7 @@
 #include <filesystem>
 
 ImageWriter::ImageWriter(QObject *parent)
-    : QObject(parent), _repo(QUrl(QString(OSLIST_URL))), _dlnow(0), _writenow(0), _verifynow(0),
+    : QObject(parent), _repo(QUrl(QStringLiteral(IGOR_URL IGOR_CATALOG_PATH))), _dlnow(0), _writenow(0), _verifynow(0),
       _engine(nullptr), _thread(nullptr), _updateThread(nullptr), _rockchipThread(nullptr),
       _nxpFlashThread(nullptr),
       _rpiBootProcess(nullptr), _orqaSshProcess(nullptr),
@@ -99,21 +99,10 @@ ImageWriter::ImageWriter(QObject *parent)
     });
 
     QString platform;
-    QString appDataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    QString devFilePath;
     if (qobject_cast<QGuiApplication*>(QCoreApplication::instance()) )
     {
+        /* Development builds come from Igor for invited testers, not from developer.txt */
         platform = QGuiApplication::platformName();
-        devFilePath = "developer.txt";
-        
-            QFile f(devFilePath);
-             if (f.exists() && f.open(QIODevice::ReadOnly)) {
-                _repo="https://github.com/OpenHD/OpenHD-ImageWriter/releases/download/Json/OpenHD-development-releases.json";
-                f.close();
-            } else {
-                _repo="https://github.com/OpenHD/OpenHD-ImageWriter/releases/download/Json/OpenHD-download-index.json";
-            }
-
     }
     else
     {
@@ -420,6 +409,11 @@ QVariantMap ImageWriter::openHdSettingsDevice() const
     if (isWriting())
         return {};
     return OpenHDStorageService::settingsDevice();
+}
+
+bool ImageWriter::isBusy() const
+{
+    return isWriting() || (_updateThread && _updateThread->isRunning());
 }
 
 bool ImageWriter::isWriting() const
@@ -864,13 +858,8 @@ void ImageWriter::startWrite()
     }
     else if (compressed)
     {
+        /* Igor counts downloads itself when its link is followed */
         _thread = new DownloadExtractThread(urlstr, _dst.toLatin1(), _expectedHash, this);
-        if (_repo.toString() == OSLIST_URL)
-        {
-            DownloadStatsTelemetry *tele = new DownloadStatsTelemetry(urlstr, _parentCategory.toLatin1(), _osName.toLatin1(), _embeddedMode, _currentLangcode, this);
-            connect(tele, SIGNAL(finished()), tele, SLOT(deleteLater()));
-            tele->start();
-        }
     }
     else
     {
@@ -1131,6 +1120,41 @@ QString ImageWriter::srcFileName()
 QUrl ImageWriter::constantOsListUrl() const
 {
     return _repo;
+}
+
+QUrl ImageWriter::fallbackOsListUrl() const
+{
+    return customRepo() ? QUrl() : QUrl(QStringLiteral(OSLIST_URL));
+}
+
+QString ImageWriter::igorUrl() const
+{
+    const QString repo = _repo.toString(QUrl::RemoveQuery | QUrl::RemoveFragment);
+    return repo.endsWith(QStringLiteral(IGOR_CATALOG_PATH))
+            ? repo.chopped(int(qstrlen(IGOR_CATALOG_PATH))) : QStringLiteral(IGOR_URL);
+}
+
+QString ImageWriter::originOf(const QUrl &url)
+{
+    return url.adjusted(QUrl::RemovePath | QUrl::RemoveQuery | QUrl::RemoveFragment | QUrl::RemoveUserInfo)
+            .toString(QUrl::StripTrailingSlash).toLower();
+}
+
+bool ImageWriter::mayCarryToken(const QUrl &url)
+{
+    return AppUpdater::mayCarryToken(url);
+}
+
+QString ImageWriter::testerTokenFor(const QUrl &url)
+{
+    const QString token = getValue(QStringLiteral("igor_tester_token"));
+    if (token.isEmpty() || !AppUpdater::mayCarryToken(url))
+        return QString();
+    // Tokens from before the origin was kept came from the default Igor
+    QString origin = getValue(QStringLiteral("igor_tester_origin"));
+    if (origin.isEmpty())
+        origin = originOf(QUrl(QStringLiteral(IGOR_URL)));
+    return originOf(url) == origin ? token : QString();
 }
 
 /* Function to return version */
@@ -1893,9 +1917,7 @@ QString ImageWriter::getPSK(const QString &ssid)
 bool ImageWriter::getBoolSetting(const QString &key)
 {
     /* Some keys have defaults */
-    if (key == "telemetry")
-        return _settings.value(key, TELEMETRY_ENABLED_DEFAULT).toBool();
-    else if (key == "eject")
+    if (key == "eject")
         return _settings.value(key, true).toBool();
     else if (key == "disableEthernetLink")
         return _settings.value(key, true).toBool();
@@ -2590,9 +2612,9 @@ bool ImageWriter::hasMouse()
     return !_embeddedMode || QFile::exists("/dev/input/mouse0");
 }
 
-bool ImageWriter::customRepo()
+bool ImageWriter::customRepo() const
 {
-    return _repo.toString() != OSLIST_URL;
+    return _repo.toString() != QStringLiteral(IGOR_URL IGOR_CATALOG_PATH);
 }
 
 void MountUtilsLog(std::string msg) {

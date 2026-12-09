@@ -893,6 +893,41 @@ ApplicationWindow {
         }
     }
 
+    /* A newer ImageWriter from Igor, see appupdater.h; asked a few seconds after the start and from the settings */
+    UpdatePopup {
+        id: updatePopup
+        parent: window.contentItem
+    }
+    property bool updateAskedByUser: false
+    function checkForUpdate(byUser) {
+        if (embeddedMode)
+            return
+        // Already downloaded and checked: show it again instead of asking anew
+        if (appUpdater.state === "ready") {
+            if (byUser)
+                updatePopup.open()
+            return
+        }
+        updateAskedByUser = byUser
+        var token = imageWriter.testerTokenFor(imageWriter.igorUrl())
+        // Testing and development need an invitation; without one Igor answers for stable anyway
+        var channel = token ? (imageWriter.getValue("update_channel") || "stable") : "stable"
+        appUpdater.check(imageWriter.igorUrl(), token, channel)
+    }
+    Connections {
+        target: appUpdater
+        function onChanged() {
+            if (appUpdater.state === "available" && !updatePopup.opened &&
+                    (window.updateAskedByUser || appUpdater.version !== imageWriter.getValue("update_skipped_version")))
+                updatePopup.open()
+        }
+    }
+    Timer {
+        interval: 3000
+        running: !embeddedMode && imageWriter.getBoolSetting("check_version")
+        onTriggered: window.checkForUpdate(false)
+    }
+
     PartitionPlanPopup {
         id: partitionPlanPopup
         parent: window.contentItem
