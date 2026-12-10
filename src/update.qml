@@ -768,6 +768,7 @@ Rectangle {
                     release_date: ""
                     subitems_url: "internal://back"
                     subitems_json: ""
+                    line_note: ""
                     name: qsTr("Back")
                     description: qsTr("Go back to main menu")
                     tooltip: ""
@@ -791,6 +792,7 @@ Rectangle {
             release_date: ""
             subitems_url: ""
             subitems_json: ""
+            line_note: ""
             name: qsTr("Erase")
             description: qsTr("Format card as FAT32")
             tooltip: ""
