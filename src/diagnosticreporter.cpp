@@ -80,7 +80,7 @@ QString DiagnosticReporter::scrub(QString text)
     text.replace(secrets, QStringLiteral("\\1\\2<removed>"));
     // JSON and quoted names: "password": "x", 'psk' = 'x'
     static const QRegularExpression quoted(
-        QStringLiteral(R"((?i)(["'](?:pass(?:word|wd)?|psk|secret|token|api[_-]?key|wifi_?pw|ssh[_-]?key)["']\s*[:=]\s*)("(?:[^"\\]|\\.)*(?:"|$)|'(?:[^'\\]|\\.)*(?:'|$)|[^\s,}]+))"));
+        QStringLiteral(R"((?i)(["'](?:pass(?:word|wd)?|psk|secret|token|api[_-]?key|wifi_?pw|ssh[_-]?key)["']\s*[:=]\s*)("(?:[^"\\]|\\.)*(?:"|\\?$)|'(?:[^'\\]|\\.)*(?:'|\\?$)|[^\s,}]+))"));
     text.replace(quoted, QStringLiteral("\\1\"<removed>\""));
     // Igor tester tokens, wherever they appear
     static const QRegularExpression testerToken(QStringLiteral(R"(igor_t_[0-9a-f]{16,})"));

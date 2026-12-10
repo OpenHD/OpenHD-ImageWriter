@@ -100,6 +100,7 @@ int main(int argc, char **argv)
         const QString shown = rr.preview(longText, QString(), QString(), QString(), QString(), false);
         ok(!shown.contains(QStringLiteral("horse")), "a password cut off at the end is still removed");
         ok(!DiagnosticReporter::scrub(QStringLiteral(R"({"psk":"half open)")).contains(QStringLiteral("half")), "an unterminated quoted value is removed");
+        ok(!DiagnosticReporter::scrub(QStringLiteral(R"({"psk":"half open\)")).contains(QStringLiteral("open")), "also when it ends in a backslash");
     }
 
     // Content
