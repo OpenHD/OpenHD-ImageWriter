@@ -17,6 +17,7 @@ SettingsSection {
 
     /* The settings page asks the main window, which owns the check and its popup */
     signal checkRequested()
+    signal reportRequested()
     property bool tester: imageWriter.getValue("igor_tester_token").length > 0
     property string channel: tester ? (imageWriter.getValue("update_channel") || "stable") : "stable"
     property bool asked: false
@@ -96,13 +97,22 @@ SettingsSection {
             wrapMode: Text.WordWrap
         }
 
-        ModernActionButton {
-            Layout.alignment: Qt.AlignRight
-            text: qsTr("Look now")
-            enabled: appUpdater.state !== "checking" && appUpdater.state !== "downloading"
-            onClicked: {
-                root.asked = true
-                root.checkRequested()
+        Flow {
+            Layout.fillWidth: true
+            layoutDirection: Qt.RightToLeft
+            spacing: 8
+            ModernActionButton {
+                text: qsTr("Look now")
+                enabled: appUpdater.state !== "checking" && appUpdater.state !== "downloading"
+                onClicked: {
+                    root.asked = true
+                    root.checkRequested()
+                }
+            }
+            /* Problems go to the OpenHD team from here, see ReportPopup */
+            ModernActionButton {
+                text: qsTr("Report a problem")
+                onClicked: root.reportRequested()
             }
         }
     }
