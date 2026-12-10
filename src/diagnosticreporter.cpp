@@ -16,6 +16,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QSysInfo>
 #include <QUrlQuery>
@@ -76,6 +77,10 @@ QString DiagnosticReporter::scrub(QString text)
     static const QRegularExpression secrets(
         QStringLiteral(R"((?i)\b(pass(?:word|wd)?|psk|secret|token|api[_-]?key|wifi_?pw|ssh[_-]?key)(\s*[:=]\s*)("[^"]*"|'[^']*'|\S+))"));
     text.replace(secrets, QStringLiteral("\\1\\2<removed>"));
+    // JSON and quoted names: "password": "x", 'psk' = 'x'
+    static const QRegularExpression quoted(
+        QStringLiteral(R"((?i)(["'](?:pass(?:word|wd)?|psk|secret|token|api[_-]?key|wifi_?pw|ssh[_-]?key)["']\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,}]+))"));
+    text.replace(quoted, QStringLiteral("\\1\"<removed>\""));
     // Igor tester tokens, wherever they appear
     static const QRegularExpression testerToken(QStringLiteral(R"(igor_t_[0-9a-f]{16,})"));
     text.replace(testerToken, QStringLiteral("<removed>"));
@@ -194,7 +199,8 @@ void DiagnosticReporter::send(const QString &igorUrl, const QString &token, cons
     const Facts f = facts(text, contact, lastError, image, storage, includeLog);
     const QByteArray data = bundle(f);
     QNetworkRequest request(url);
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    // Igor never redirects these; following one could carry the log elsewhere
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setTransferTimeout(20000);
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     request.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(USER_AGENT));
@@ -209,6 +215,7 @@ void DiagnosticReporter::send(const QString &igorUrl, const QString &token, cons
         reply->deleteLater();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (status == 429 || status == 503) { setState(QStringLiteral("failed"), tr("Too many reports right now. Please try again later.")); return; }
+        if (status >= 300 && status < 400) { setState(QStringLiteral("failed"), tr("Igor answered with a redirect; the report was not sent.")); return; }
         if (reply->error() != QNetworkReply::NoError) { setState(QStringLiteral("failed"), reply->errorString()); return; }
         const QJsonObject got = QJsonDocument::fromJson(reply->readAll()).object();
         const QString code = got.value(QStringLiteral("code")).toString(), key = got.value(QStringLiteral("key")).toString();
@@ -226,7 +233,8 @@ void DiagnosticReporter::upload(const QString &igorUrl, const QString &code, con
     QUrl url(igorUrl + QStringLiteral("/api/reports/") + code + QStringLiteral("/bundle"));
     url.setQuery(QUrlQuery{{QStringLiteral("name"), QStringLiteral("imagewriter-report.txt")}});
     QNetworkRequest request(url);
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    // Igor never redirects these; following one could carry the log elsewhere
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setTransferTimeout(60000);
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/octet-stream"));
     request.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(USER_AGENT));
@@ -236,8 +244,9 @@ void DiagnosticReporter::upload(const QString &igorUrl, const QString &code, con
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
         reply->deleteLater();
         // The report is there even if the log did not make it; the team still sees the description
-        if (reply->error() != QNetworkReply::NoError)
-            qWarning() << "Report" << _code << "arrived without its log:" << reply->errorString();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (reply->error() != QNetworkReply::NoError || (status >= 300 && status < 400))
+            qWarning() << "Report" << _code << "arrived without its log:" << (status >= 300 && status < 400 ? QStringLiteral("redirect refused") : reply->errorString());
         setState(QStringLiteral("sent"));
     });
 }
@@ -250,9 +259,10 @@ QString DiagnosticReporter::saveToFile(const QString &text, const QString &conta
         dir = QDir::homePath();
     const QString path = QDir(dir).filePath(QStringLiteral("imagewriter-report-%1.txt")
                                                 .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"))));
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly))
+    // Complete or not at all, also when the disk is full
+    QSaveFile file(path);
+    const QByteArray data = bundle(facts(text, contact, lastError, image, storage, includeLog));
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit())
         return QString();
-    file.write(bundle(facts(text, contact, lastError, image, storage, includeLog)));
     return QDir::toNativeSeparators(path);
 }

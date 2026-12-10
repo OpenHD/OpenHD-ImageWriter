@@ -16,6 +16,8 @@
 #include <QTcpSocket>
 #include <QTextStream>
 #include <QTimer>
+#include <QTemporaryDir>
+#include <QFile>
 
 static int failures = 0;
 static void ok(bool c, const char *what) { QTextStream(stdout) << (c ? "ok   " : "FAIL ") << what << "\n"; if (!c) ++failures; }
@@ -52,6 +54,8 @@ public:
                             : QByteArray();
                         s->write("HTTP/1.1 " + QByteArray::number(postStatus) + " X\r\nContent-Type: application/json\r\nContent-Length: "
                                  + QByteArray::number(answer.size()) + "\r\nConnection: close\r\n\r\n" + answer);
+                    } else if (head.startsWith("POST /moved/api/reports ")) {
+                        s->write("HTTP/1.1 307 Moved\r\nLocation: http://192.0.2.1/api/reports\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                     } else if (head.startsWith("PUT /api/reports/K7M3QX9PRT/bundle")) {
                         bundle = body;
                         s->write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
@@ -87,6 +91,8 @@ int main(int argc, char **argv)
     ok(DiagnosticReporter::scrub(QStringLiteral("psk: \"my wifi\" rest")) == QStringLiteral("psk: <removed> rest"), "passwords and keys are removed");
     ok(DiagnosticReporter::scrub(QStringLiteral("C:\\Users\\jane\\Downloads\\x.img")) == QStringLiteral("C:\\Users\\<user>\\Downloads\\x.img"), "user names in paths are removed");
     ok(DiagnosticReporter::scrub(QStringLiteral("mcs=3 size=8 GB")) == QStringLiteral("mcs=3 size=8 GB"), "ordinary words stay");
+    ok(DiagnosticReporter::scrub(QStringLiteral(R"({"password":"s3cr\"et","ssid":"Home"})")) == QStringLiteral(R"({"password":"<removed>","ssid":"Home"})"),
+       "quoted JSON passwords are removed");
 
     // Content
     DiagnosticReporter::Facts f;
@@ -132,6 +138,17 @@ int main(int argc, char **argv)
     r.reset();
     r.send(QStringLiteral("http://igor.example"), QString(), QStringLiteral("x"), QString(), QString(), QString(), QString(), true);
     ok(r.state() == QStringLiteral("failed"), "logs never travel unencrypted to another computer");
+
+    igor.postStatus = 200;
+    r.reset();
+    r.send(base + QStringLiteral("/moved"), QString(), QStringLiteral("x"), QString(), QString(), QString(), QString(), true);
+    ok(waitFor(r) && r.state() == QStringLiteral("failed"), "redirects are not followed");
+
+    QTemporaryDir home;
+    qputenv("HOME", home.path().toUtf8());
+    const QString saved = r.saveToFile(QStringLiteral("offline"), QString(), QString(), QString(), QString(), false);
+    QFile savedFile(saved);
+    ok(!saved.isEmpty() && savedFile.open(QIODevice::ReadOnly) && savedFile.readAll().contains("offline"), "a report can be saved as a file");
 
     QTextStream(stdout) << (failures ? "FAILED\n" : "all ok\n");
     return failures ? 1 : 0;

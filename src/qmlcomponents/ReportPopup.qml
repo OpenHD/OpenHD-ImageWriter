@@ -24,6 +24,7 @@ Popup {
     property string storage: ""
     property bool showing: false
     property string saved: ""
+    property bool saveFailed: false
 
     function openFor(error, chosenImage, chosenStorage) {
         diagnosticReporter.reset()
@@ -33,6 +34,7 @@ Popup {
         description.text = ""
         showing = false
         saved = ""
+        saveFailed = false
         open()
         description.forceActiveFocus()
     }
@@ -159,10 +161,13 @@ Popup {
         Text {
             Layout.fillWidth: true
             visible: text.length > 0
-            text: diagnosticReporter.state === "failed"
+            /* After "Save as file" the path matters more than why sending failed */
+            text: root.saved.length > 0 ? qsTr("Saved as %1. Send it at %2/report.").arg(root.saved).arg(imageWriter.igorUrl())
+                  : root.saveFailed ? qsTr("The file could not be saved.")
+                  : diagnosticReporter.state === "failed"
                   ? qsTr("Could not send: %1").arg(diagnosticReporter.error) + "\n" + qsTr("You can save the report and send it later at %1/report.").arg(imageWriter.igorUrl())
-                  : root.saved.length > 0 ? qsTr("Saved as %1. Send it at %2/report.").arg(root.saved).arg(imageWriter.igorUrl()) : ""
-            color: diagnosticReporter.state === "failed" ? "#efad73" : "#9fb3bf"
+                  : ""
+            color: root.saved.length > 0 ? "#9fb3bf" : "#efad73"
             font.pixelSize: 12
             wrapMode: Text.WordWrap
         }
@@ -193,7 +198,10 @@ Popup {
             ModernActionButton {
                 visible: diagnosticReporter.state === "failed"
                 text: qsTr("Save as file")
-                onClicked: root.saved = diagnosticReporter.saveToFile(description.text, contact.text, root.lastError, root.image, root.storage, includeLog.checked)
+                onClicked: {
+                    root.saved = diagnosticReporter.saveToFile(description.text, contact.text, root.lastError, root.image, root.storage, includeLog.checked)
+                    root.saveFailed = root.saved.length === 0
+                }
             }
             ModernActionButton {
                 visible: diagnosticReporter.state !== "sending"
