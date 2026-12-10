@@ -40,6 +40,8 @@ Popup {
     property string retryButtonText: qsTr("RETRY")
     property bool resetButton: false
     property bool showCloseIcon: true
+    /* "Report this problem": sends the message and recent log to the OpenHD team */
+    property bool reportButton: false
     property string detailsSnapshot: ""
     signal yes()
     signal no()
@@ -47,6 +49,8 @@ Popup {
     signal rescan()
     signal retry()
     signal reset()
+    signal report()
+    onClosed: reportButton = false
 
     // background of title
     Rectangle {
@@ -120,6 +124,17 @@ Popup {
             Layout.bottomMargin: 14
             spacing: 20
 
+
+            ImButton {
+                visible: msgpopup.reportButton
+                text: qsTr("REPORT")
+                onClicked: {
+                    msgpopup.close()
+                    msgpopup.report()
+                }
+                Material.foreground: activeFocus ? "#d1dcfb" : "#ffffff"
+                Material.background: "#2C3E50"
+            }
 
             ImButton {
                 visible: msgpopup.detailsButton

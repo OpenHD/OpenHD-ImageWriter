@@ -58,7 +58,7 @@ const retryFunctions=flashQml.slice(flashQml.indexOf('    function onError(msg)'
   flashQml.indexOf('    function onSuccess('));
 const retryUi={
   isFlashing: true, reviewingOperation: false, selectingTarget: false,
-  optionsPage: {configurationApplied: true}, dstbutton: {},
+  optionsPage: {configurationApplied: true}, dstbutton: {text: 'Generic SD 32 GB'}, osbutton: {text: 'OpenHD 2.6.4'},
   imageWriter: {
     source: 'file:///openhd-image-pi.img.xz', target: '\\\\.\\PHYSICALDRIVE1',
     src() { return this.source; }, dst() { return this.target; },
@@ -71,6 +71,11 @@ const retryUi={
 vm.runInNewContext(retryFunctions, retryUi);
 retryUi.onError('Error writing to storage: Storage device is not ready');
 assert.strictEqual(retryUi.msgpopup.retryRequiresTarget, true);
+// The error can go to the OpenHD team with what was chosen
+assert.strictEqual(retryUi.msgpopup.reportButton, true);
+assert.strictEqual(retryUi.msgpopup.reportedError, 'Error writing to storage: Storage device is not ready');
+assert.strictEqual(retryUi.msgpopup.reportedImage, 'OpenHD 2.6.4');
+assert.strictEqual(retryUi.msgpopup.reportedStorage, 'Generic SD 32 GB');
 assert.strictEqual(retryUi.reviewingOperation, true);
 retryUi.chooseRetryTarget();
 assert.strictEqual(retryUi.selectingTarget, true);
