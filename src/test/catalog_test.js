@@ -131,3 +131,31 @@ const dev = igorMakers.find(g => g.channel === "development").subitems[0].subite
 assert.strictEqual(dev.find(i => i.name === "Mesh").description, "Branch feature/mesh")
 assert.strictEqual(dev.find(i => i.name === "Main").description || "", "")
 console.log("catalog from Igor: ok")
+
+// Release lines: the recommended image first, a late fix of the stable line before an older line, ended lines say so
+const lined = context.normalise({
+    devices: [{ slug: "x20", name: "X20", manufacturer: "openhd", position: 10 }],
+    images: [
+        /* Igor's order: newest version first */
+        { name: "OpenHD 2.6.5", version: "2.6.5", device: "x20", platform: "x20", board_name: "X20", manufacturer: "openhd", channel: "stable",
+          line: "2.6", line_name: "2.6", line_status: "stable", supported: true, recommended: true, url: "https://example/265", release_date: "2027-01-10" },
+        { name: "OpenHD 2.6.4", version: "2.6.4", device: "x20", platform: "x20", board_name: "X20", manufacturer: "openhd", channel: "stable",
+          line: "2.6", line_name: "2.6", line_status: "stable", supported: true, recommended: false, url: "https://example/264", release_date: "2025-05-01" },
+        { name: "OpenHD 2.5.3", version: "2.5.3", device: "x20", platform: "x20", board_name: "X20", manufacturer: "openhd", channel: "stable",
+          line: "2.5", line_name: "2.5", line_status: "ended", supported: false, recommended: false, url: "https://example/253", release_date: "2027-02-01", description: "AIR ONLY" },
+        { name: "OpenHD 3.0-beta4", version: "3.0-beta4", device: "x20", platform: "x20", board_name: "X20", manufacturer: "openhd", channel: "testing",
+          line: "3.0", line_name: "3.0 Albatros", line_status: "development", supported: true, recommended: false, url: "https://example/30b4", release_date: "2026-12-20" }
+    ]
+}, "en_US")
+const stableX20 = lined.find(g => g.channel === "stable").subitems[0].subitems
+assert.deepStrictEqual(Array.from(stableX20, i => i.name), ["OpenHD 2.6.5", "OpenHD 2.6.4", "OpenHD 2.5.3"])
+assert.strictEqual(stableX20[0].description, "Recommended")
+assert.strictEqual(stableX20[1].description || "", "")
+assert.strictEqual(stableX20[2].description, "2.5 (no longer maintained) · AIR ONLY")
+assert.strictEqual(stableX20[0]._feed_index, undefined)
+assert.strictEqual(stableX20[0].line_note, "Recommended")
+assert.strictEqual(stableX20[1].line_note, undefined)
+assert.strictEqual(stableX20[2].line_note, "2.5 (no longer maintained)")
+const nextX20 = lined.find(g => g.channel === "development").subitems[0].subitems
+assert.strictEqual(nextX20[0].description, "3.0 Albatros (next release)")
+console.log("catalog with release lines: ok")
