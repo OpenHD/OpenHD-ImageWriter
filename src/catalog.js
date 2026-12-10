@@ -253,6 +253,44 @@ function _newestFirst(a, b) {
     return String(a.name || "").localeCompare(String(b.name || ""))
 }
 
+/* Release lines from Igor: the stable line first, then the next big release, then older lines. */
+var _LINE_RANK = { "stable": 0, "development": 1, "maintenance": 2, "ended": 3 }
+
+function _lineRank(entry) {
+    var status = String(entry.line_status || "")
+    return _LINE_RANK.hasOwnProperty(status) ? _LINE_RANK[status] : 1
+}
+
+/* What the line says about an image; nothing for the stable line, which is what people expect */
+function _lineNote(entry) {
+    var name = String(entry.line_name || entry.line || "")
+    var status = String(entry.line_status || "")
+    if (!name || status === "stable")
+        return ""
+    if (status === "development")
+        return name + " (next release)"
+    if (status === "maintenance")
+        return name + " (older, still fixed)"
+    if (status === "ended" || entry.supported === false)
+        return name + " (no longer maintained)"
+    return name
+}
+
+/* Igor's catalog: recommended first, then by line, then as Igor sorted it (newest version first) */
+function _catalogOrder(a, b) {
+    var ra = a.recommended === true ? 0 : 1
+    var rb = b.recommended === true ? 0 : 1
+    if (ra !== rb)
+        return ra - rb
+    var la = _lineRank(a)
+    var lb = _lineRank(b)
+    if (la !== lb)
+        return la - lb
+    if (a._feed_index !== undefined && b._feed_index !== undefined && a._feed_index !== b._feed_index)
+        return a._feed_index - b._feed_index
+    return _newestFirst(a, b)
+}
+
 function _containsExternalList(list) {
     for (var i = 0; i < list.length; ++i) {
         if (list[i].subitems_url)
@@ -285,6 +323,7 @@ function _collectImages(list, context, result) {
             _collectImages(entry.subitems, nextContext, result)
         } else if (entry.url) {
             entry._catalog_context = context
+            entry._feed_index = result.length
             result.push(entry)
         }
     }
@@ -293,6 +332,11 @@ function _collectImages(list, context, result) {
 function _normaliseFlat(list, devices, makers) {
     var manufacturers = {}
     var seen = {}
+    var withLines = false
+    for (var j = 0; j < list.length; ++j) {
+        if (list[j].line_status !== undefined || list[j].recommended !== undefined)
+            withLines = true
+    }
 
     for (var i = 0; i < list.length; ++i) {
         var image = _copy(list[i])
@@ -309,6 +353,11 @@ function _normaliseFlat(list, devices, makers) {
         // Dev builds can come from several branches; the main one needs no mention
         if (channel === "development" && image.branch && image.branch !== "dev-release" && image.branch !== "main")
             image.description = "Branch " + String(image.branch) + (image.description ? " · " + String(image.description) : "")
+        var note = _lineNote(image)
+        if (note)
+            image.description = note + (image.description ? " · " + String(image.description) : "")
+        if (image.recommended === true)
+            image.description = "Recommended" + (image.description ? " · " + String(image.description) : "")
         image.manufacturer = hardware.manufacturer
         image.platform = hardware.board
         image.channel = channel
@@ -353,7 +402,10 @@ function _normaliseFlat(list, devices, makers) {
         var group = manufacturers[key]
         group.subitems = []
         for (var boardKey in group.board_groups) {
-            group.board_groups[boardKey].subitems.sort(_newestFirst)
+            var subitems = group.board_groups[boardKey].subitems
+            subitems.sort(withLines ? _catalogOrder : _newestFirst)
+            for (var k = 0; k < subitems.length; ++k)
+                delete subitems[k]._feed_index
             group.subitems.push(group.board_groups[boardKey])
         }
         group.subitems.sort(function(a, b) {
