@@ -110,9 +110,11 @@ Item {
     }
 
     function secondaryText(entry) {
-        return isDownloadEntry(entry)
-                ? formatFileSize(entry.image_download_size)
-                : String(entry ? entry.description || "" : "")
+        if (!isDownloadEntry(entry))
+            return String(entry ? entry.description || "" : "")
+        // Igor's release line: "Recommended", "3.0 Albatros (next release)", "2.5 (no longer maintained)"
+        var note = String(entry.line_note || "")
+        return (note ? note + " · " : "") + formatFileSize(entry.image_download_size)
     }
 
     function isEntryCached(entry) {

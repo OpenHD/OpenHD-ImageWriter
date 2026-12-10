@@ -354,10 +354,13 @@ function _normaliseFlat(list, devices, makers) {
         if (channel === "development" && image.branch && image.branch !== "dev-release" && image.branch !== "main")
             image.description = "Branch " + String(image.branch) + (image.description ? " · " + String(image.description) : "")
         var note = _lineNote(image)
-        if (note)
-            image.description = note + (image.description ? " · " + String(image.description) : "")
         if (image.recommended === true)
-            image.description = "Recommended" + (image.description ? " · " + String(image.description) : "")
+            note = "Recommended" + (note ? " · " + note : "")
+        if (note) {
+            image.description = note + (image.description ? " · " + String(image.description) : "")
+            /* Short, for the image cards, which show only this and the size */
+            image.line_note = note
+        }
         image.manufacturer = hardware.manufacturer
         image.platform = hardware.board
         image.channel = channel
