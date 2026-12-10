@@ -93,6 +93,14 @@ int main(int argc, char **argv)
     ok(DiagnosticReporter::scrub(QStringLiteral("mcs=3 size=8 GB")) == QStringLiteral("mcs=3 size=8 GB"), "ordinary words stay");
     ok(DiagnosticReporter::scrub(QStringLiteral(R"({"password":"s3cr\"et","ssid":"Home"})")) == QStringLiteral(R"({"password":"<removed>","ssid":"Home"})"),
        "quoted JSON passwords are removed");
+    {
+        // A long description cut inside a password: the cut is made after scrubbing
+        const QString longText = QStringLiteral(R"({"notes":")") + QString(3950, QLatin1Char('x')) + QStringLiteral(R"(","password":"correct horse battery staple"})");
+        DiagnosticReporter rr;
+        const QString shown = rr.preview(longText, QString(), QString(), QString(), QString(), false);
+        ok(!shown.contains(QStringLiteral("horse")), "a password cut off at the end is still removed");
+        ok(!DiagnosticReporter::scrub(QStringLiteral(R"({"psk":"half open)")).contains(QStringLiteral("half")), "an unterminated quoted value is removed");
+    }
 
     // Content
     DiagnosticReporter::Facts f;

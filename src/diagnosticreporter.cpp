@@ -61,7 +61,8 @@ void DiagnosticReporter::installLogCapture()
 void DiagnosticReporter::logLine(const QString &line)
 {
     QMutexLocker lock(&logMutex);
-    lines().push_back(line.left(2000));
+    // Scrubbed before it is cut: a cut could separate a password from its name
+    lines().push_back(scrub(line).left(2000));
     while (int(lines().size()) > MAX_LINES)
         lines().pop_front();
 }
@@ -75,11 +76,11 @@ QStringList DiagnosticReporter::recentLog()
 QString DiagnosticReporter::scrub(QString text)
 {
     static const QRegularExpression secrets(
-        QStringLiteral(R"((?i)\b(pass(?:word|wd)?|psk|secret|token|api[_-]?key|wifi_?pw|ssh[_-]?key)(\s*[:=]\s*)("[^"]*"|'[^']*'|\S+))"));
+        QStringLiteral(R"((?i)\b(pass(?:word|wd)?|psk|secret|token|api[_-]?key|wifi_?pw|ssh[_-]?key)(\s*[:=]\s*)("[^"]*(?:"|$)|'[^']*(?:'|$)|\S+))"));
     text.replace(secrets, QStringLiteral("\\1\\2<removed>"));
     // JSON and quoted names: "password": "x", 'psk' = 'x'
     static const QRegularExpression quoted(
-        QStringLiteral(R"((?i)(["'](?:pass(?:word|wd)?|psk|secret|token|api[_-]?key|wifi_?pw|ssh[_-]?key)["']\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,}]+))"));
+        QStringLiteral(R"((?i)(["'](?:pass(?:word|wd)?|psk|secret|token|api[_-]?key|wifi_?pw|ssh[_-]?key)["']\s*[:=]\s*)("(?:[^"\\]|\\.)*(?:"|$)|'(?:[^'\\]|\\.)*(?:'|$)|[^\s,}]+))"));
     text.replace(quoted, QStringLiteral("\\1\"<removed>\""));
     // Igor tester tokens, wherever they appear
     static const QRegularExpression testerToken(QStringLiteral(R"(igor_t_[0-9a-f]{16,})"));
@@ -94,8 +95,9 @@ DiagnosticReporter::Facts DiagnosticReporter::facts(const QString &text, const Q
                                                     const QString &image, const QString &storage, bool includeLog) const
 {
     Facts f;
-    f.text = text.trimmed().left(MAX_TEXT);
-    f.contact = contact.trimmed().left(200);
+    // Scrubbed before they are cut, for the same reason
+    f.text = scrub(text.trimmed()).left(MAX_TEXT);
+    f.contact = scrub(contact.trimmed()).left(200);
     f.lastError = lastError.trimmed();
     f.image = image.trimmed();
     f.storage = storage.trimmed();

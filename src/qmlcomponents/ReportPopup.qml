@@ -39,6 +39,9 @@ Popup {
         description.forceActiveFocus()
     }
     function send() {
+        // A new try: its result counts, not that of an earlier save
+        saved = ""
+        saveFailed = false
         var igor = imageWriter.igorUrl()
         diagnosticReporter.send(igor, imageWriter.testerTokenFor(igor), description.text, contact.text,
                                 lastError, image, storage, includeLog.checked)
