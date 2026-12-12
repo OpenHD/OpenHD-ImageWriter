@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstdlib>
 #ifdef HAVE_XZ_PREVIEW_INDEX
+#include <functional>
 #ifdef Q_OS_WIN
 #define LZMA_API_STATIC
 #endif
@@ -66,6 +67,7 @@ struct IndexedXz
     ~IndexedXz() { lzma_index_end(index, nullptr); }
 
     QFile file;
+    std::function<QByteArray(quint64, qint64)> remoteRead;
     lzma_index *index = nullptr;
     quint64 offset = 0;
     lzma_check check = LZMA_CHECK_NONE;
@@ -74,6 +76,13 @@ struct IndexedXz
 
     quint64 size() const { return lzma_index_uncompressed_size(index); }
 
+    QByteArray readAt(quint64 position, qint64 length)
+    {
+        if (remoteRead)
+            return remoteRead(position, length);
+        return file.seek(qint64(position)) ? file.read(length) : QByteArray{};
+    }
+
     qint64 read(quint64 position, char *data, qint64 length)
     {
         if (position >= size())
@@ -81,10 +90,10 @@ struct IndexedXz
         if (position < decodedOffset || position - decodedOffset >= quint64(decoded.size())) {
             lzma_index_iter iter;
             lzma_index_iter_init(&iter, index);
-            if (lzma_index_iter_locate(&iter, position) ||
-                !file.seek(qint64(offset + iter.block.compressed_file_offset)))
+            if (lzma_index_iter_locate(&iter, position))
                 return -1;
-            const QByteArray encoded = file.read(qint64(iter.block.total_size));
+            const QByteArray encoded = readAt(offset + iter.block.compressed_file_offset,
+                                              qint64(iter.block.total_size));
             if (quint64(encoded.size()) != iter.block.total_size || encoded.isEmpty() || !encoded[0])
                 return -1;
 
@@ -124,6 +133,45 @@ struct IndexedXz
     }
 };
 
+bool readXzIndex(IndexedXz &reader, quint64 offset, quint64 length)
+{
+    // Validate a single XZ stream's header, footer and index. Other layouts
+    // use the sequential reader, so an index can never describe only part of the image.
+    constexpr quint64 headerBytes = LZMA_STREAM_HEADER_SIZE;
+    if (length < 2 * headerBytes)
+        return false;
+    const QByteArray header = reader.readAt(offset, headerBytes);
+    lzma_stream_flags start{}, end{};
+    if (header.size() != headerBytes ||
+        lzma_stream_header_decode(&start, reinterpret_cast<const uint8_t *>(header.constData())) != LZMA_OK)
+        return false;
+    const QByteArray footer = reader.readAt(offset + length - headerBytes, headerBytes);
+    if (footer.size() != headerBytes ||
+        lzma_stream_footer_decode(&end, reinterpret_cast<const uint8_t *>(footer.constData())) != LZMA_OK ||
+        lzma_stream_flags_compare(&start, &end) != LZMA_OK ||
+        end.backward_size > std::min<quint64>(length - 2 * headerBytes, 1024 * 1024))
+        return false;
+    const QByteArray bytes = reader.readAt(offset + length - headerBytes - end.backward_size,
+                                          qint64(end.backward_size));
+    uint64_t memoryLimit = 8 * 1024 * 1024;
+    size_t position = 0;
+    if (quint64(bytes.size()) != end.backward_size ||
+        lzma_index_buffer_decode(&reader.index, &memoryLimit, nullptr,
+            reinterpret_cast<const uint8_t *>(bytes.constData()), &position, size_t(bytes.size())) != LZMA_OK ||
+        position != size_t(bytes.size()) || lzma_index_stream_size(reader.index) != length || !reader.size())
+        return false;
+    lzma_index_iter iter;
+    lzma_index_iter_init(&iter, reader.index);
+    constexpr quint64 maxBlockBytes = 64 * 1024 * 1024;
+    while (!lzma_index_iter_next(&iter, LZMA_INDEX_ITER_NONEMPTY_BLOCK)) {
+        if (iter.block.total_size > maxBlockBytes || iter.block.uncompressed_size > maxBlockBytes)
+            return false;
+    }
+    reader.offset = offset;
+    reader.check = end.check;
+    return true;
+}
+
 std::unique_ptr<IndexedXz> openIndexedXz(const QString &path, const QString &entryName = {}, quint64 entryBytes = 0)
 {
     auto reader = std::make_unique<IndexedXz>(path);
@@ -150,41 +198,8 @@ std::unique_ptr<IndexedXz> openIndexedXz(const QString &path, const QString &ent
             return nullptr;
         length = entryBytes;
     }
-
-    // Validate a single XZ stream's header, footer and index. Other layouts
-    // use the sequential reader, so an index can never describe only part of the image.
-    constexpr quint64 headerBytes = LZMA_STREAM_HEADER_SIZE;
-    if (length < 2 * headerBytes || !file.seek(qint64(offset)))
+    if (!readXzIndex(*reader, offset, length))
         return nullptr;
-    const QByteArray header = file.read(headerBytes);
-    if (header.size() != headerBytes || !file.seek(qint64(offset + length - headerBytes)))
-        return nullptr;
-    const QByteArray footer = file.read(headerBytes);
-    lzma_stream_flags start{}, end{};
-    if (footer.size() != headerBytes ||
-        lzma_stream_header_decode(&start, reinterpret_cast<const uint8_t *>(header.constData())) != LZMA_OK ||
-        lzma_stream_footer_decode(&end, reinterpret_cast<const uint8_t *>(footer.constData())) != LZMA_OK ||
-        lzma_stream_flags_compare(&start, &end) != LZMA_OK ||
-        end.backward_size > std::min<quint64>(length - 2 * headerBytes, 1024 * 1024))
-        return nullptr;
-    if (!file.seek(qint64(offset + length - headerBytes - end.backward_size)))
-        return nullptr;
-    const QByteArray bytes = file.read(qint64(end.backward_size));
-    uint64_t memoryLimit = 8 * 1024 * 1024;
-    size_t position = 0;
-    if (lzma_index_buffer_decode(&reader->index, &memoryLimit, nullptr,
-            reinterpret_cast<const uint8_t *>(bytes.constData()), &position, size_t(bytes.size())) != LZMA_OK ||
-        position != size_t(bytes.size()) || lzma_index_stream_size(reader->index) != length || !reader->size())
-        return nullptr;
-    lzma_index_iter iter;
-    lzma_index_iter_init(&iter, reader->index);
-    constexpr quint64 maxBlockBytes = 64 * 1024 * 1024;
-    while (!lzma_index_iter_next(&iter, LZMA_INDEX_ITER_NONEMPTY_BLOCK)) {
-        if (iter.block.total_size > maxBlockBytes || iter.block.uncompressed_size > maxBlockBytes)
-            return nullptr;
-    }
-    reader->offset = offset;
-    reader->check = end.check;
     return reader;
 }
 #endif
@@ -275,6 +290,26 @@ struct PartitionImageReader::Input
         return n;
     }
 
+#ifdef HAVE_XZ_PREVIEW_INDEX
+    QByteArray readNetworkAt(quint64 position, qint64 length)
+    {
+        if (position > quint64(networkSize) || length > networkSize - qint64(position) ||
+            length > NetworkBudget - networkBytes)
+            return {};
+        if (networkOffset != qint64(position))
+            openNetwork(qint64(position));
+        QByteArray bytes(int(length), Qt::Uninitialized);
+        qint64 offset = 0;
+        while (offset < length) {
+            const qint64 count = readNetwork(bytes.data() + offset, length - offset);
+            if (count <= 0)
+                return {};
+            offset += count;
+        }
+        return bytes;
+    }
+#endif
+
     static la_ssize_t readSource(struct archive *, void *data, const void **buffer)
     {
         auto &self = *static_cast<Input *>(data);
@@ -345,6 +380,22 @@ struct PartitionImageReader::Input
         }
         if (!compressed)
             return true;
+
+#ifdef HAVE_XZ_PREVIEW_INDEX
+        if (networkSize > 0) {
+            auto reader = std::make_unique<IndexedXz>(QString{});
+            reader->remoteRead = [this](quint64 position, qint64 length) {
+                return readNetworkAt(position, length);
+            };
+            if (readXzIndex(*reader, 0, quint64(networkSize))) {
+                entryBytes = reader->size();
+                indexedXz = std::move(reader);
+                return true;
+            }
+            if (networkOffset != 0)
+                openNetwork(0);
+        }
+#endif
 
         struct archive_entry *entry = nullptr;
         if (!openOuter() || !nextFile(outer.get(), &entry))
