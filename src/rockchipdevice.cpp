@@ -1028,10 +1028,11 @@ bool RockchipTransport::open(QString *errorMsg, const QString &deviceId, bool lo
             *errorMsg = QStringLiteral("The selected device is unavailable or more than one Rockchip device is connected.");
         return false;
     }
-    const auto &device = devices.front();
+    const auto &descriptor = devices.front();
     // Both RV11 loaders can retain the ROM USB descriptor. Probe them after
     // sending the matching RAM loader, even if the descriptor has not changed.
-    if (!device.isLoader && !(loaderDownloaded && (device.productId == 0x110f || device.productId == 0x110c)))
+    if (!descriptor.isLoader &&
+            !(loaderDownloaded && (descriptor.productId == 0x110f || descriptor.productId == 0x110c)))
     {
         if (errorMsg)
             *errorMsg = QStringLiteral("The selected Rockchip device has not entered Loader mode.");
