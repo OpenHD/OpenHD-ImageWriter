@@ -479,18 +479,13 @@ void DownloadExtractThread::extractMultiFileRun()
             qDebug() << "Mismatch with expected hash:" << _expectedHash;
             throw runtime_error("Download corrupt. SHA256 does not match");
         }
-        if (_cacheEnabled && _expectedHash == computedHash)
-        {
-            _cachefile.close();
-            emit cacheFileUpdated(computedHash);
-        }
+        _publishCacheFile(computedHash);
 
         emit success();
     }
     catch (exception &e)
     {
-        if (_cachefile.isOpen())
-            _cachefile.remove();
+        _discardCacheFile();
 
         qDebug() << "Deleting extracted files";
         for (const auto& filename : filesExtracted)

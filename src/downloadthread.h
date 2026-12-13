@@ -9,6 +9,7 @@
 #include <QString>
 #include <QThread>
 #include <QFile>
+#include <QSaveFile>
 #include <QElapsedTimer>
 #include <QMutex>
 #include <QWaitCondition>
@@ -201,9 +202,11 @@ protected:
 #endif
 
     void _openCacheFile();
+    void _discardCacheFile();
+    void _publishCacheFile(const QByteArray &sha256);
     QString _cacheFilename;
     qint64 _cacheFileSize = 0;
-    QFile _cachefile;
+    QSaveFile _cachefile;
 
     AcceleratedCryptographicHash _writehash, _verifyhash;
 };

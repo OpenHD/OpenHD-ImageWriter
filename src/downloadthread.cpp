@@ -480,8 +480,7 @@ void DownloadThread::_writeCache(const char *buf, size_t len)
     if (_cachefile.write(buf, len) != len)
     {
         qDebug() << "Error writing to cache file. Disabling caching.";
-        _cacheEnabled = false;
-        _cachefile.remove();
+        _discardCacheFile();
     }
 }
 
@@ -497,18 +496,44 @@ void DownloadThread::_openCacheFile()
     if (_cacheFilename.isEmpty() || _cancelled)
         return;
 
+    // QSaveFile keeps the partial download separate until verification succeeds.
     _cachefile.setFileName(_cacheFilename);
     if (_cachefile.open(QIODevice::WriteOnly))
     {
         _cacheEnabled = true;
         // Preallocation can take seconds for a multi-GB image. Run it in the worker.
-        if (_cacheFileSize > 0)
-            _cachefile.resize(_cacheFileSize);
+        if (_cacheFileSize > 0 && !_cachefile.resize(_cacheFileSize))
+            _discardCacheFile();
     }
     else
     {
         qDebug() << "Error opening cache file for writing. Disabling caching.";
     }
+}
+
+void DownloadThread::_discardCacheFile()
+{
+    _cacheEnabled = false;
+    if (_cachefile.isOpen())
+    {
+        _cachefile.cancelWriting();
+        _cachefile.commit();
+    }
+}
+
+void DownloadThread::_publishCacheFile(const QByteArray &sha256)
+{
+    if (!_cacheEnabled)
+        return;
+    if (_expectedHash != sha256 || (_cacheFileSize > 0 && _cachefile.pos() != _cacheFileSize))
+    {
+        _discardCacheFile();
+        return;
+    }
+
+    _cacheEnabled = false;
+    if (_cachefile.commit())
+        emit cacheFileUpdated(sha256);
 }
 
 void DownloadThread::_hashData(const char *buf, size_t len)
@@ -729,8 +754,7 @@ void DownloadThread::deleteDownloadedFile()
     if (!_filename.isEmpty())
     {
         _file->close();
-        if (_cachefile.isOpen())
-            _cachefile.remove();
+        _discardCacheFile();
         if (!_filename.startsWith("/dev/") && !_filename.startsWith("\\\\.\\"))
         {
             //_file.remove();
@@ -788,8 +812,7 @@ void DownloadThread::_closeDevice()
 void DownloadThread::_closeFiles()
 {
     _closeDevice();
-    if (_cachefile.isOpen())
-        _cachefile.close();
+    _discardCacheFile();
 }
 
 bool DownloadThread::relocateGptBackup(char *firstBlock, std::size_t firstBlockSize,
@@ -840,17 +863,12 @@ void DownloadThread::_writeComplete()
     if (!_expectedHash.isEmpty() && _expectedHash != computedHash)
     {
         qDebug() << "Mismatch with expected hash:" << _expectedHash;
-        if (_cachefile.isOpen())
-            _cachefile.remove();
+        _discardCacheFile();
         DownloadThread::_onDownloadError(tr("Download corrupt. Hash does not match"));
         _closeFiles();
         return;
     }
-    if (_cacheEnabled && _expectedHash == computedHash)
-    {
-        _cachefile.close();
-        emit cacheFileUpdated(computedHash);
-    }
+    _publishCacheFile(computedHash);
 
     if (!_flushDevice())
     {

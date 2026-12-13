@@ -479,9 +479,8 @@ void ImageWriter::requestPartitionPlan()
     const quint64 capacity = _devLen;
     const quint64 sizeHint = _extrLen;
     const bool multipleFiles = _multipleFilesInZip;
-    const QFileInfo cached(cacheFileNameForHash(_expectedHash));
-    const bool useCache = !_expectedHash.isEmpty() && cached.isReadable() && cached.size() > 0;
-    const QUrl input = useCache ? QUrl::fromLocalFile(cached.absoluteFilePath()) : source;
+    const bool useCache = isCached(source, _expectedHash, _downloadLen);
+    const QUrl input = useCache ? QUrl::fromLocalFile(cacheFileNameForHash(_expectedHash)) : source;
     auto *watcher = new QFutureWatcher<QVariantMap>(this);
     connect(watcher, &QFutureWatcher<QVariantMap>::finished, this, [this, watcher, cancelled] {
         watcher->deleteLater();
@@ -837,19 +836,20 @@ void ImageWriter::startWrite()
     }
 
     const QString cachedFile = cacheFileNameForHash(_expectedHash);
-    if (!_expectedHash.isEmpty() && QFileInfo(cachedFile).isReadable() && QFileInfo(cachedFile).size() > 0)
+    if (isCached(_src, _expectedHash, _downloadLen))
     {
         // Use cached file
         QFile(cachedFile).setFileTime(QDateTime::currentDateTime(), QFileDevice::FileModificationTime);
         urlstr = QUrl::fromLocalFile(cachedFile).toString(_src.FullyEncoded).toLatin1();
     }
 
-    if (resize && (!QUrl(urlstr).isLocalFile() || _multipleFilesInZip))
+    const bool local = QUrl(urlstr).isLocalFile();
+    if (resize && (!local || _multipleFilesInZip))
     {
         onError(tr("Select a local disk image to change partition sizes."));
         return;
     }
-    if (QUrl(urlstr).isLocalFile())
+    if (local)
     {
         auto *local = new LocalFileExtractThread(urlstr, _dst.toLatin1(), _expectedHash, this);
         if (resize)
@@ -878,7 +878,7 @@ void ImageWriter::startWrite()
     _thread->setRecordingsSizeBytes(_recordingsSizeBytes);
     _thread->setUserAgent(QString("Mozilla/5.0 rpi-imager/%1").arg(constantVersion()).toUtf8());
 
-    if (!resize && !_expectedHash.isEmpty() && !QFileInfo::exists(cachedFile) && _cachingEnabled)
+    if (!resize && !cachedFile.isEmpty() && !local && _cachingEnabled)
     {
         {
             QStorageInfo si(QStandardPaths::writableLocation(QStandardPaths::CacheLocation));
@@ -990,10 +990,11 @@ void ImageWriter::onCancelled()
 }
 
 /* Return true if url is in our local disk cache */
-bool ImageWriter::isCached(const QUrl &, const QByteArray &sha256)
+bool ImageWriter::isCached(const QUrl &, const QByteArray &sha256, quint64 downloadBytes)
 {
     const QFileInfo file(cacheFileNameForHash(sha256));
-    return !sha256.isEmpty() && file.isReadable() && file.size() > 0;
+    return file.isFile() && file.isReadable() && file.size() > 0 &&
+           (!downloadBytes || quint64(file.size()) == downloadBytes);
 }
 
 void ImageWriter::retryWrite()

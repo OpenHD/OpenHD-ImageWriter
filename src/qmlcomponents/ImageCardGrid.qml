@@ -123,7 +123,8 @@ Item {
         if (!isDownloadEntry(entry) || typeof imageWriter === "undefined")
             return false
         return imageWriter.isCached(String(entry.url || ""),
-                                    String(entry.extract_sha256 || ""))
+                                    String(entry.extract_sha256 || ""),
+                                    Number(entry.image_download_size || 0))
     }
 
     function isDeveloper(entry) {

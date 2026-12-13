@@ -90,7 +90,7 @@ public:
     Q_INVOKABLE void retryFatMount();
 
     /* Return true if url is in our local disk cache */
-    Q_INVOKABLE bool isCached(const QUrl &url, const QByteArray &sha256);
+    Q_INVOKABLE bool isCached(const QUrl &url, const QByteArray &sha256, quint64 downloadBytes = 0);
     Q_INVOKABLE int cacheLimitGb() const;
     Q_INVOKABLE void setCacheLimitGb(int gigabytes);
     Q_INVOKABLE qint64 cacheSizeBytes() const;
