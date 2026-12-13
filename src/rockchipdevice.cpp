@@ -121,13 +121,10 @@ RockchipDeviceDescriptor makeDescriptor(quint16 productId, quint16 bcdUsb,
 bool rockchipIsLoaderMode(quint16 productId, quint16 bcdUsb,
                          bool hasBulkPipes, bool hasLoaderStrings)
 {
-    // Most loaders set the low bit of bcdUSB. RV1106 usbplug may retain 2.00;
-    // require both bulk endpoints and loader string indices. Windows may
-    // report cached pipes during re-enumeration while the ROM descriptor
-    // still has no manufacturer/product strings.
+    // Both RV11 USB loaders can retain bcdUSB 2.00. Bulk pipes can
+    // also be present in MaskROM, so require a loader string alongside them.
     return (bcdUsb & 1u) != 0 ||
-            (productId == 0x110c && hasBulkPipes && hasLoaderStrings) ||
-            (productId == 0x110f && hasBulkPipes);
+            ((productId == 0x110c || productId == 0x110f) && hasBulkPipes && hasLoaderStrings);
 }
 
 #ifdef Q_OS_WIN
@@ -219,9 +216,13 @@ std::vector<RockchipDeviceDescriptor> listRockchipUsbDevices()
                 else
                     bulkOut = true;
             }
+            // The X21 MaskROM can expose bulk pipes without the serial string
+            // that the USB loader advertises after it starts.
+            const bool hasLoaderStrings = descriptor.idProduct == 0x110f
+                    ? descriptor.iSerialNumber != 0
+                    : descriptor.iManufacturer != 0 || descriptor.iProduct != 0;
             result.push_back(makeDescriptor(descriptor.idProduct, descriptor.bcdUSB,
-                                            location, bulkIn && bulkOut,
-                                            descriptor.iManufacturer != 0 || descriptor.iProduct != 0));
+                                            location, bulkIn && bulkOut, hasLoaderStrings));
         }
         CloseHandle(hub);
     }
@@ -1029,10 +1030,14 @@ bool RockchipTransport::open(QString *errorMsg, const QString &deviceId, bool lo
         return false;
     }
     const auto &descriptor = devices.front();
-    // Both RV11 loaders can retain the ROM USB descriptor. Probe them after
-    // sending the matching RAM loader, even if the descriptor has not changed.
-    if (!descriptor.isLoader &&
-            !(loaderDownloaded && (descriptor.productId == 0x110f || descriptor.productId == 0x110c)))
+    // On Windows the X21's serial descriptor distinguishes the RAM loader
+    // from MaskROM. macOS enumeration cannot see that descriptor.
+#ifdef Q_OS_WIN
+    const bool mayProbeUnchangedDescriptor = descriptor.productId == 0x110c;
+#else
+    const bool mayProbeUnchangedDescriptor = descriptor.productId == 0x110f || descriptor.productId == 0x110c;
+#endif
+    if (!descriptor.isLoader && !(loaderDownloaded && mayProbeUnchangedDescriptor))
     {
         if (errorMsg)
             *errorMsg = QStringLiteral("The selected Rockchip device has not entered Loader mode.");

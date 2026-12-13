@@ -103,7 +103,7 @@ int main(int argc, char **argv)
             !rockchipIsLoaderMode(0x110c, 0x0200, false, true) &&
             rockchipIsLoaderMode(0x110c, 0x0200, true, true) &&
             rockchipIsLoaderMode(0x110f, 0x0200, true, true) &&
-            rockchipIsLoaderMode(0x110f, 0x0200, true, false) &&
+            !rockchipIsLoaderMode(0x110f, 0x0200, true, false) &&
             rockchipIsLoaderMode(0x110b, 0x0201, false, false) &&
             !rockchipIsLoaderMode(0x110b, 0x0200, true, true) &&
             rockchipLoaderMatchesDevice(rv1106, 0x2207, 0x110c) &&
