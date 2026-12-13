@@ -480,7 +480,7 @@ Rectangle {
         function isFlashableGithubArtifact(artifact) {
             var platform = String(artifact.platform || "").toLowerCase()
             if (platform === "x21b" || platform === "x21")
-                return /^firmware(?:-[\w-]+)?\.zip$/i.test(String(artifact.filename || ""))
+                return /^firmware(?:-[\w-]+(?:\.[\w-]+)*)?\.zip$/i.test(String(artifact.filename || ""))
             if (platform === "x21b-update")
                 return false
 
