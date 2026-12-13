@@ -464,7 +464,6 @@ bool isNxpBootloaderDevicePresent()
 
 #endif
 
-#include <QElapsedTimer>
 #include <QThread>
 #include <atomic>
 #include <thread>
@@ -974,56 +973,6 @@ bool downloadRockchipBootloader(const QByteArray &bootloaderData, QString *error
 #endif
 }
 
-bool waitForRockchipLoaderMode(int timeoutMs, RockchipDeviceDescriptor *outDescriptor)
-{
-    QElapsedTimer timer;
-    timer.start();
-
-    while (timer.elapsed() < timeoutMs)
-    {
-        QThread::msleep(200);
-        auto devices = listRockchipUsbDevices();
-        for (const auto &dev : devices)
-        {
-            if (dev.isLoader && dev.vendorId == 0x2207)
-            {
-                if (outDescriptor)
-                    *outDescriptor = dev;
-                return true;
-            }
-        }
-
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
-        // RV1106 usbplug and the RV1126B MiniLoader can keep
-        // reporting bcdUSB 2.00 after a successful MaskROM download. In
-        // that case the normal Rockchip odd/even discriminator cannot see
-        // the transition, but the loader's bulk pipes are ready. This function
-        // is only called after downloadRockchipBootloader succeeds, so
-        // transport readiness is a fallback for these families.
-        if (timer.elapsed() >= 1000)
-        {
-            for (auto dev : devices)
-            {
-                if (dev.vendorId != RockchipVendorId ||
-                        (dev.productId != 0x110f && dev.productId != 0x110c))
-                    continue;
-
-                RockchipTransport transport;
-                if (transport.open())
-                {
-                    dev.isMaskrom = false;
-                    dev.isLoader = true;
-                    if (outDescriptor)
-                        *outDescriptor = dev;
-                    return true;
-                }
-            }
-        }
-#endif
-    }
-    return false;
-}
-
 RockchipTransport::RockchipTransport()
 {
 }
@@ -1068,19 +1017,31 @@ void RockchipTransport::close()
 #endif
 }
 
-bool RockchipTransport::open(QString *errorMsg)
+bool RockchipTransport::open(QString *errorMsg, const QString &deviceId, bool loaderDownloaded)
 {
     close();
-#ifdef Q_OS_WIN
-    // Rockusb.sys accepts PIPE handles even in MaskROM, where bulk I/O
-    // then fails with ERROR_GEN_FAILURE. Require actual loader endpoints.
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     const auto devices = listRockchipUsbDevices();
-    if (devices.size() != 1 || !devices.front().isLoader)
+    if (devices.size() != 1 || (!deviceId.isEmpty() && devices.front().id != deviceId))
     {
         if (errorMsg)
-            *errorMsg = QStringLiteral("Rockchip Loader bulk endpoints are not ready. Reset the device into MaskROM and retry the matching firmware loader.");
+            *errorMsg = QStringLiteral("The selected device is unavailable or more than one Rockchip device is connected.");
         return false;
     }
+    const auto &device = devices.front();
+    // Both RV11 loaders can retain the ROM USB descriptor. Probe them after
+    // sending the matching RAM loader, even if the descriptor has not changed.
+    if (!device.isLoader && !(loaderDownloaded && (device.productId == 0x110f || device.productId == 0x110c)))
+    {
+        if (errorMsg)
+            *errorMsg = QStringLiteral("The selected Rockchip device has not entered Loader mode.");
+        return false;
+    }
+#else
+    Q_UNUSED(deviceId);
+    Q_UNUSED(loaderDownloaded);
+#endif
+#ifdef Q_OS_WIN
     QString devPath = findRockchipDevicePath();
     if (devPath.isEmpty())
     {
@@ -1100,11 +1061,13 @@ bool RockchipTransport::open(QString *errorMsg)
     cbw.length = 0x06;
     cbw.opcode = 0x00; // TEST_UNIT_READY also initialises usbplug transfer limits
     DWORD written = 0;
-    if (!WriteFile(pipe.get(), &cbw, sizeof(cbw), &written, nullptr) || written != sizeof(cbw))
+    const BOOL sent = WriteFile(pipe.get(), &cbw, sizeof(cbw), &written, nullptr);
+    const DWORD writeError = sent ? ERROR_SUCCESS : GetLastError();
+    if (!sent || written != sizeof(cbw))
     {
         if (errorMsg)
-            *errorMsg = QStringLiteral("Rockchip Loader readiness command failed (error %1).")
-                    .arg(GetLastError());
+            *errorMsg = QStringLiteral("Rockchip Loader readiness command failed (Windows error %1, sent %2 of %3 bytes).")
+                    .arg(writeError).arg(written).arg(sizeof(cbw));
         return false;
     }
     pipe.reset();

@@ -57,7 +57,6 @@ bool rockchipLoaderMatchesDevice(const QByteArray &loader, quint16 vendorId, qui
 QByteArray makeParameterBuffer(const QByteArray &paramContent);
 
 bool downloadRockchipBootloader(const QByteArray &bootloaderData, QString *errorMsg = nullptr);
-bool waitForRockchipLoaderMode(int timeoutMs = 15000, RockchipDeviceDescriptor *outDescriptor = nullptr);
 
 class RockchipTransport
 {
@@ -65,7 +64,8 @@ public:
     RockchipTransport();
     ~RockchipTransport();
 
-    bool open(QString *errorMsg = nullptr);
+    bool open(QString *errorMsg = nullptr, const QString &deviceId = {},
+              bool loaderDownloaded = false);
     void close();
     bool isOpen() const;
 

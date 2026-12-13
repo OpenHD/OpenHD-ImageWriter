@@ -87,7 +87,7 @@ QStringList findFirmwareArchives(const QString &rootPath)
 }
 
 bool extractZip(const QString &zipPath, const QString &destDir, QString *errorMsg,
-                const std::atomic_bool &cancelled, bool preview)
+                const std::atomic_bool &cancelled, bool preview, bool *containsUpdate = nullptr)
 {
     constexpr int MaxEntries = 4096;
     constexpr quint64 MaxExtractedBytes = 64ULL * 1024 * 1024 * 1024;
@@ -176,6 +176,11 @@ bool extractZip(const QString &zipPath, const QString &destDir, QString *errorMs
         const bool metadata = fi.fileName() == QStringLiteral("parameter.txt") ||
                               fi.fileName() == QStringLiteral(".env.txt");
         const bool nested = fi.fileName().compare(QStringLiteral("firmware.zip"), Qt::CaseInsensitive) == 0;
+        if (containsUpdate && isOpenHDUpdateFile(fi.filePath()))
+        {
+            *containsUpdate = true;
+            continue;
+        }
         const bool image = fi.suffix().compare(QStringLiteral("img"), Qt::CaseInsensitive) == 0 &&
                            archive_entry_size(entry) > 0;
         if (preview && !metadata && !nested && !image)
@@ -260,7 +265,8 @@ bool openRockchipPackage(const QString &path, const QTemporaryDir &temporary,
         if (error) *error = RockchipFlashThread::tr("Unable to create the firmware extraction directory.");
         return false;
     }
-    if (!extractZip(path, root, error, cancelled, preview))
+    bool containsUpdate = false;
+    if (!extractZip(path, root, error, cancelled, preview, &containsUpdate))
         return false;
 
     const QStringList nested = findFirmwareArchives(root);
@@ -277,7 +283,11 @@ bool openRockchipPackage(const QString &path, const QTemporaryDir &temporary,
         if (!extractZip(nested.first(), root, error, cancelled, preview))
             return false;
     }
-    return findRockchipFirmwareDirectory(root, firmwareDirectory, error);
+    if (findRockchipFirmwareDirectory(root, firmwareDirectory, error))
+        return true;
+    if (error && containsUpdate && nested.isEmpty())
+        *error = RockchipFlashThread::tr("This ZIP contains an OpenHD update. For a USB flash, select the X21 firmware ZIP named firmware-x21b-….zip.");
+    return false;
 }
 } // namespace
 
@@ -678,14 +688,6 @@ void RockchipFlashThread::run()
             emit error(tr("Failed to initialize bootloader: %1").arg(dlErr));
             return;
         }
-
-        emit preparationStatusUpdate(tr("Waiting for device to re-enumerate in Loader mode..."));
-        RockchipDeviceDescriptor loaderDesc;
-        if (!waitForRockchipLoaderMode(15000, &loaderDesc))
-        {
-            emit error(tr("Timed out waiting for device to enter Loader mode after bootloader download."));
-            return;
-        }
     }
 
     if (_cancelled)
@@ -694,9 +696,26 @@ void RockchipFlashThread::run()
     emit preparationStatusUpdate(tr("Connecting to device in Loader mode..."));
     RockchipTransport transport;
     QString openErr;
-    if (!transport.open(&openErr))
+    QElapsedTimer readinessTimer;
+    readinessTimer.start();
+    const int readinessTimeoutMs = isMaskrom ? 15000 : 3000;
+    // Enumeration can finish before Rockusb will accept bulk commands.
+    // Only the read-only readiness probe is retried, before any flash writes.
+    if (isMaskrom)
+        QThread::msleep(200);
+    while (!_cancelled)
     {
-        emit error(tr("Failed to connect to Loader interface: %1").arg(openErr));
+        if (transport.open(&openErr, selectedDevice.id, isMaskrom))
+            break;
+        if (readinessTimer.elapsed() >= readinessTimeoutMs)
+            break;
+        QThread::msleep(200);
+    }
+    if (_cancelled)
+        return;
+    if (!transport.isOpen())
+    {
+        emit error(tr("Failed to connect to Loader interface: %1\nNo flash writes were attempted. Reconnect in MaskROM mode and retry with the matching firmware ZIP.").arg(openErr));
         return;
     }
 
