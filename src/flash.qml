@@ -623,13 +623,13 @@ Rectangle {
         }
 
         onDeveloperAccessChanged: {
-            if (!developerAccess)
+            if (!developerAccess && activeTab === 1)
                 activeTab = 0
         }
 
         onFleetControlSignedInChanged: {
             if (!fleetControlSignedIn) {
-                if (!developerAccess)
+                if (!developerAccess && activeTab === 1)
                     activeTab = 0
                 osswipeview.currentIndex = 0
                 imageCatalog.categorySelected = ""
@@ -803,8 +803,20 @@ Rectangle {
             Rectangle {
                 id: releaseTabs
 
-                readonly property bool compactLabels: width < 520
-                readonly property bool iconOnly: width < 330
+                readonly property var tabs: [
+                    { "id": 0, "label": qsTr("Official Releases"), "shortLabel": qsTr("Official"), "icon": "icons/ui/tab-download.svg" },
+                    { "id": 1, "label": qsTr("Developer Versions"), "shortLabel": qsTr("Developer"), "icon": "icons/ui/tab-code.svg" },
+                    { "id": 2, "label": qsTr("Local Images"), "shortLabel": qsTr("Local"), "icon": "icons/ui/drive.svg" },
+                    { "id": 3, "label": qsTr("Recording Cards"), "shortLabel": qsTr("Recording"), "icon": "icons/ic_sd_storage_40px.svg" }
+                ].filter(function(tab) {
+                    if (tab.id === 1)
+                        return imageSelectionPage.developerAccess
+                    if (tab.id === 3)
+                        return !imageWriter.isEmbeddedMode()
+                    return true
+                })
+                readonly property bool compactLabels: width / tabs.length < 175
+                readonly property bool iconOnly: width / tabs.length < 100
 
                 anchors.top: selectorHeader.bottom
                 anchors.left: parent.left
@@ -827,18 +839,11 @@ Rectangle {
                     spacing: 0
 
                     Repeater {
-                        model: [
-                            { "label": qsTr("Official Releases"), "shortLabel": qsTr("Official"), "icon": "icons/ui/tab-download.svg" },
-                            { "label": qsTr("Developer Versions"), "shortLabel": qsTr("Developer"), "icon": "icons/ui/tab-code.svg" },
-                            { "label": qsTr("Local Images"), "shortLabel": qsTr("Local"), "icon": "icons/ui/drive.svg" }
-                        ]
+                        model: releaseTabs.tabs
 
                         delegate: Item {
-                            width: index === 1 && !imageSelectionPage.developerAccess
-                                   ? 0
-                                   : releaseTabs.width / (imageSelectionPage.developerAccess ? 3 : 2)
+                            width: releaseTabs.width / releaseTabs.tabs.length
                             height: releaseTabs.height
-                            visible: index !== 1 || imageSelectionPage.developerAccess
 
                             Rectangle {
                                 anchors.fill: parent
@@ -847,7 +852,7 @@ Rectangle {
                                 radius: 4
 
                                 color:
-                                    imageSelectionPage.activeTab === index
+                                    imageSelectionPage.activeTab === modelData.id
                                     ? "#1769a6"
                                     : "transparent"
                             }
@@ -865,9 +870,9 @@ Rectangle {
                                 color: "#244456"
 
                                 visible:
-                                    index < 2 &&
-                                    imageSelectionPage.activeTab !== index &&
-                                    imageSelectionPage.activeTab !== index + 1
+                                    index + 1 < releaseTabs.tabs.length &&
+                                    imageSelectionPage.activeTab !== modelData.id &&
+                                    imageSelectionPage.activeTab !== releaseTabs.tabs[index + 1].id
                             }
 
                             Row {
@@ -887,10 +892,10 @@ Rectangle {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: releaseTabs.compactLabels
                                           ? modelData.shortLabel : modelData.label
-                                    color: imageSelectionPage.activeTab === index
+                                    color: imageSelectionPage.activeTab === modelData.id
                                            ? "#ffffff" : "#b5c4ce"
                                     font.pixelSize: 12
-                                    font.bold: imageSelectionPage.activeTab === index
+                                    font.bold: imageSelectionPage.activeTab === modelData.id
                                 }
                             }
 
@@ -901,12 +906,12 @@ Rectangle {
                                 ToolTip.visible: containsMouse && releaseTabs.iconOnly
                                 ToolTip.text: modelData.label
                                 onClicked: {
-                                    imageSelectionPage.activeTab = index
+                                    imageSelectionPage.activeTab = modelData.id
                                     if (!imageSelectionPage.rootLevel) {
                                         osswipeview.currentIndex = 0
                                         imageCatalog.categorySelected = ""
                                     }
-                                    if (index === 1)
+                                    if (modelData.id === 1)
                                         imageSelectionPage.refreshGithubDevImages()
                                 }
                             }
@@ -1414,7 +1419,6 @@ Rectangle {
                 mainItemCount: imageSelectionPage.mainItemCount
                 sourceCount: imageSelectionPage.sourceCount
                 includeDevelopment: imageSelectionPage.developerAccess
-                recordingCardPreparationAvailable: !imageWriter.isEmbeddedMode()
                 catalogLoading: imageSelectionPage.officialCatalogLoading
                 developerLoading: imageSelectionPage.githubDevLoading
                 developerError: imageSelectionPage.githubDevError
@@ -2152,7 +2156,9 @@ Rectangle {
             Label {
                 Layout.fillWidth: true
                 text: recordingCardPopup.prepared
-                      ? qsTr("Safely eject the card from your computer. Power off the Luckfox, insert the card, and power it back on. OpenHD will mount the card for recording at startup.")
+                      ? (recordingCardPopup.afterFlash
+                         ? qsTr("Safely eject the card from your computer. Power off the Luckfox, insert the card, and power it back on. OpenHD will mount the card for recording at startup.")
+                         : qsTr("Safely eject the card. Power off your OpenHD device, insert the card, then power the device back on."))
                       : recordingCardPopup.busy ? qsTr("Keep the card connected until formatting finishes.")
                       : qsTr("Insert the microSD card into your computer's card reader and select it below to prepare it for OpenHD recordings.")
                 color: "#dce8ef"

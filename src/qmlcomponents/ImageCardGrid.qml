@@ -8,7 +8,6 @@ Item {
     property bool rootLevel: true
     property int activeTab: 0
     property bool includeDevelopment: false
-    property bool recordingCardPreparationAvailable: false
     property bool catalogLoading: false
     property int mainItemCount: 0
     property int sourceCount: 0
@@ -40,7 +39,6 @@ Item {
     onRootLevelChanged: refreshDisplayEntries()
     onSourceModelChanged: refreshDisplayEntries()
     onIncludeDevelopmentChanged: refreshDisplayEntries()
-    onRecordingCardPreparationAvailableChanged: refreshDisplayEntries()
     onSourceCountChanged: refreshDisplayEntries()
     Component.onCompleted: refreshDisplayEntries()
     readonly property int pageCount: Math.max(1, Math.ceil(displayEntries.length / 6))
@@ -245,6 +243,14 @@ Item {
 
     function buildDisplayEntries(tab, count, atRoot, model, allowDevelopment, totalCount) {
         var entries = []
+        if (atRoot && tab === 3) {
+            return [{
+                url: "internal://recording-card",
+                name: qsTr("Prepare recording card"),
+                description: qsTr("For devices that boot from NAND or eMMC"),
+                icon: "icons/ic_sd_storage_40px.svg"
+            }]
+        }
         if (atRoot && tab === 2) {
             if (model && totalCount >= 2) {
                 var custom = copyEntry(model.get(totalCount - 1))
@@ -257,14 +263,6 @@ Item {
                 erase.name = qsTr("Erase / Format")
                 erase.icon = "icons/ui/erase-format-trash.svg"
                 entries.push(erase)
-                if (recordingCardPreparationAvailable) {
-                    entries.push({
-                        url: "internal://recording-card",
-                        name: qsTr("Prepare recording card"),
-                        description: qsTr("Choose the size of a FAT32 RECORDINGS partition"),
-                        icon: "icons/ui/erase-format-trash.svg"
-                    })
-                }
             }
             return entries
         }
