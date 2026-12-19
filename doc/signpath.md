@@ -9,8 +9,11 @@ not required.
 Ordinary pushes, pull requests and fork builds call `windows.yml` with signing
 disabled. Run **Sign Windows ImageWriter** (`sign-windows.yml`) manually in the
 canonical ImageWriter repository, selecting the branch containing the reviewed
-workflow and the `test` or `release` mode. The workflow builds its own exact
-commit (`github.sha`), so the source matches the build's origin metadata.
+workflow and the `test` or `release` mode. Choose `dev-release` after the normal
+push build has succeeded. The signing workflow uses the regular build number
+for this exact commit (`github.sha`), then rebuilds from source in its own run.
+This keeps the Windows product version aligned with Igor. Signing produces
+separate artifacts and does not replace the ordinary nightly download.
 
 ## Configure the ImageWriter project
 
@@ -30,8 +33,8 @@ commit (`github.sha`), so the source matches the build's origin metadata.
    - `SIGNPATH_RELEASE_SIGNING_POLICY_SLUG` (its release policy)
    - `SIGNPATH_TEST_CERTIFICATE_BASE64` (the public test certificate exported
      as DER and base64 encoded; never include a private key or PFX)
-4. Add repository secret `SIGNPATH_API_TOKEN` for the CI submitter permitted
-   by the ImageWriter project's signing policies. Never put it in a variable,
+4. Make the Actions secret `SIGNPATH_API_TOKEN` available to the repository
+   for the CI submitter permitted by the signing policies. Never put it in a variable,
    source file or workflow input.
 
 ## Test signing and production review
@@ -52,10 +55,14 @@ the test certificate; they require normal Windows trust and timestamping.
 
 ## Signed artifacts
 
-All compilation and signing run on GitHub-hosted Windows. The application
-and generated NSIS uninstaller are signed first. The installer embeds those
+All compilation and signing run on GitHub-hosted Windows. NSIS 3.08 or newer
+exports the uninstaller at compile time. Setup and removal both require
+administrator access to Program Files. The build runs neither executable.
+The application and generated NSIS uninstaller are signed first. The installer embeds those
 files, then the outer installer is signed. The bundled upstream FAT32 formatter,
-Qt, OpenSSL and UUU are outside the signing configurations. The application,
+Qt, OpenSSL, UUU and the filesystem resize helper are outside the signing configurations.
+The [optional Rockchip driver](../src/windows/install-rockusb.ps1) is downloaded
+separately and checked against a pinned digest. The application,
 uninstaller and installer use the same Windows product version.
 
 The run publishes `OpenHDImageWriter-Build-Full-Signed` and
