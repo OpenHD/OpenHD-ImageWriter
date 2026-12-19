@@ -23,6 +23,7 @@
 #include <QScreen>
 #include <QSettings>
 #include "appupdater.h"
+#include "diagnosticreporter.h"
 #include <QTimer>
 #include <QFont>
 #include <QFontDatabase>
@@ -291,6 +292,10 @@ int main(int argc, char *argv[])
     AppUpdater appUpdater;
     appUpdater.setBusy([&imageWriter]() { return imageWriter.isBusy(); });
     engine.rootContext()->setContextProperty("appUpdater", &appUpdater);
+    // After the arguments: --debug installs its own handler, which then keeps getting the messages too
+    DiagnosticReporter::installLogCapture();
+    DiagnosticReporter diagnosticReporter;
+    engine.rootContext()->setContextProperty("diagnosticReporter", &diagnosticReporter);
     engine.rootContext()->setContextProperty("_offlineMapBuilder", &offlineMapBuilder);
     engine.rootContext()->setContextProperty("_vectorMapCatalog", &vectorMapCatalog);
     engine.rootContext()->setContextProperty("driveListModel", imageWriter.getDriveList());

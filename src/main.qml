@@ -899,6 +899,15 @@ ApplicationWindow {
         parent: window.contentItem
     }
     property bool updateAskedByUser: false
+
+    /* "Report a problem", see diagnosticreporter.h; from the settings and from error messages */
+    ReportPopup {
+        id: reportPopup
+        parent: window.contentItem
+    }
+    function reportProblem(error, image, storage) {
+        reportPopup.openFor(error, image, storage)
+    }
     function checkForUpdate(byUser) {
         if (embeddedMode)
             return
