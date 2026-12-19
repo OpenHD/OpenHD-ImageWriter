@@ -7,6 +7,9 @@ The OpenHD ImageWriter is an image flashing untillity based on https://github.co
 
 It's goal is to ease installation of OpenHD images and to integrate initial settings, which are necessary in 2.2-evo builds.
 
+See the [Code signing policy](https://github.com/OpenHD/OpenHD/blob/dev-release/docs/code-signing.md)
+and [Windows signing instructions](doc/signpath.md) for Windows packages.
+
 
 ## License
 

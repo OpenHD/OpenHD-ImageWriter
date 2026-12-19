@@ -91,6 +91,26 @@ jobs:
           }
         }
 
+    - name: Match the ImageWriter version published for this commit
+      if: inputs.sign
+      shell: pwsh
+      working-directory: ${{ github.workspace }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        # The manual signing workflow has its own counter. Use the same build
+        # number as the regular dev-release run, without importing its binaries.
+        $runs = gh api "repos/$env:GITHUB_REPOSITORY/actions/workflows/build.yml/runs?event=push&branch=dev-release&head_sha=$env:GITHUB_SHA&status=success" | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0) { throw 'Could not look up the ImageWriter build' }
+        $build = $runs.workflow_runs |
+          Where-Object { $_.head_sha -eq $env:GITHUB_SHA -and $_.head_branch -eq 'dev-release' -and $_.conclusion -eq 'success' } |
+          Sort-Object -Property run_number -Descending | Select-Object -First 1
+        if (!$build -or $build.run_number -lt 1 -or $build.run_number -gt 65535) {
+          throw 'Signing requires a successful dev-release ImageWriter build for this exact commit'
+        }
+        Write-Host "Matching the Windows version from $($build.html_url)"
+        "OPENHD_BUILD_NUMBER=$($build.run_number)" >> $env:GITHUB_ENV
+
     - name: Validate source revision
       shell: pwsh
       working-directory: ${{ github.workspace }}
@@ -227,8 +247,7 @@ jobs:
         Copy-Item "$Env:GITHUB_WORKSPACE\..\Qt\Tools\mingw810_32\bin\libssl-1_1.dll" -Destination "$Env:GITHUB_WORKSPACE\src\build\"
         Copy-Item "$Env:GITHUB_WORKSPACE\..\Qt\Tools\mingw810_32\bin\libcrypto-1_1.dll" -Destination "$Env:GITHUB_WORKSPACE\src\build\"
 
-    - name: Prepare application and uninstaller for signing
-      if: inputs.sign
+    - name: Prepare and check Windows application and uninstaller
       shell: pwsh
       working-directory: src/build
       run: |
@@ -242,8 +261,16 @@ jobs:
         }
         Copy-Item deploy/OpenHDImageWriter.exe -Destination $stage
         $appVersion = (Get-Item -LiteralPath "$stage/OpenHDImageWriter.exe").VersionInfo.ProductVersion
-        $uninstallVersion = (Get-Item -LiteralPath "$stage/uninstall.exe").VersionInfo.ProductVersion
-        if (!$appVersion -or $appVersion -ne $uninstallVersion) { throw "ImageWriter and uninstaller product versions differ" }
+        if ($appVersion -notmatch '^\d+\.\d+\.\d+$' -or ([version]$appVersion).Build -ne [int]$env:OPENHD_BUILD_NUMBER) {
+          throw 'ImageWriter version does not match the selected build'
+        }
+        foreach ($file in 'OpenHDImageWriter.exe', 'uninstall.exe') {
+          $info = (Get-Item -LiteralPath "$stage/$file").VersionInfo
+          if ($info.ProductName -cne 'OpenHD ImageWriter' -or $info.ProductVersion -ne $appVersion) {
+            throw "Unexpected ImageWriter product metadata in $file"
+          }
+          Write-Host "$file - $($info.ProductName) $($info.ProductVersion)"
+        }
         "IMAGEWRITER_PRODUCT_VERSION=$appVersion" >> $Env:GITHUB_ENV
 
     - name: Upload unsigned application
@@ -297,12 +324,11 @@ jobs:
         }
         & "${Env:ProgramFiles(x86)}\NSIS\makensis.exe" @arguments
         if ($LASTEXITCODE -ne 0) { throw 'Building the NSIS installer failed' }
-        if ($Env:SIGN_BUILD -eq 'true') {
-          $installer = Get-Item -LiteralPath "OpenHD-ImageWriter-$Env:IMAGEWRITER_PRODUCT_VERSION.exe"
-          if ($installer.VersionInfo.ProductVersion -ne $Env:IMAGEWRITER_PRODUCT_VERSION) {
-            throw 'ImageWriter installer product version does not match the application'
-          }
+        $installer = Get-Item -LiteralPath "OpenHD-ImageWriter-$Env:IMAGEWRITER_PRODUCT_VERSION.exe"
+        if ($installer.VersionInfo.ProductName -cne 'OpenHD ImageWriter' -or $installer.VersionInfo.ProductVersion -ne $Env:IMAGEWRITER_PRODUCT_VERSION) {
+          throw 'ImageWriter installer metadata does not match the application'
         }
+        Write-Host "Installer - $($installer.VersionInfo.ProductName) $($installer.VersionInfo.ProductVersion)"
 
     - name: Upload unsigned installer
       if: inputs.sign
