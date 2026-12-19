@@ -55,8 +55,10 @@ the test certificate; they require normal Windows trust and timestamping.
 
 ## Signed artifacts
 
-All compilation and signing run on GitHub-hosted Windows. The application
-and generated NSIS uninstaller are signed first. The installer embeds those
+All compilation and signing run on GitHub-hosted Windows. NSIS 3.08 or newer
+exports the uninstaller at compile time. Setup and removal both require
+administrator access to Program Files. The build runs neither executable.
+The application and generated NSIS uninstaller are signed first. The installer embeds those
 files, then the outer installer is signed. The bundled upstream FAT32 formatter,
 Qt, OpenSSL, UUU and the filesystem resize helper are outside the signing configurations.
 The [optional Rockchip driver](../src/windows/install-rockusb.ps1) is downloaded

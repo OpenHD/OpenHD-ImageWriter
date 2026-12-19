@@ -254,9 +254,7 @@ jobs:
         $stage = Join-Path $Env:RUNNER_TEMP 'imagewriter-unsigned-application'
         New-Item -ItemType Directory -Force -Path $stage | Out-Null
         & "${Env:ProgramFiles(x86)}\NSIS\makensis.exe" /DINNER "/DUNINSTALLER_OUTPUT=$stage\uninstall.exe" openhdimagewriter.nsi
-        if ($LASTEXITCODE -ne 0) { throw 'Building the uninstaller generator failed' }
-        $generator = Start-Process -FilePath (Join-Path $PWD 'ImageWriter-uninstaller-generator.exe') -WindowStyle Hidden -Wait -PassThru
-        if ($generator.ExitCode -ne 0 -or -not (Test-Path -LiteralPath "$stage\uninstall.exe")) {
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath "$stage\uninstall.exe" -PathType Leaf)) {
           throw 'Generating the uninstaller failed'
         }
         Copy-Item deploy/OpenHDImageWriter.exe -Destination $stage

@@ -36,8 +36,9 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 SetCompressor LZMA
 Name "${APP_NAME}"
 Caption "${APP_NAME}"
+; Apply the same Program Files access to the separately signed uninstaller.
+RequestExecutionLevel admin
 !ifdef INNER
-RequestExecutionLevel user
 OutFile "ImageWriter-uninstaller-generator.exe"
 !else
 OutFile "${INSTALLER_NAME}"
@@ -79,9 +80,11 @@ InstallDir "$PROGRAMFILES\OpenHD ImageWriter"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${MAIN_APP_EXE}"
 !insertmacro MUI_PAGE_FINISH
 
+!ifndef SIGNED_UNINSTALLER
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_UNPAGE_FINISH
+!endif
 
 ######################################################################
 # TRANSLATIONS
@@ -548,10 +551,17 @@ SectionEnd
 
 !else
 ; The generator needs only the uninstaller code, not the application payload.
+!ifndef UNINSTALLER_OUTPUT
+  !error "INNER requires UNINSTALLER_OUTPUT"
+!endif
+; NSIS exports the uninstaller at compile time without running setup on CI.
+!uninstfinalize 'copy /Y "%1" "${UNINSTALLER_OUTPUT}"' = 0
 Section -GenerateUninstaller
+  WriteUninstaller "$INSTDIR\uninstall.exe"
 SectionEnd
 !endif
 
+!ifndef SIGNED_UNINSTALLER
 !insertmacro DefineRemoveBundledTree "un."
 Section Uninstall
 ${INSTALL_TYPE}
@@ -622,28 +632,12 @@ RMDir /r "$LOCALAPPDATA\OpenHD\Imager"
 RMDir "$LOCALAPPDATA\OpenHD"
 
 SectionEnd
+!endif
 
 ######################################################################
 
+!ifndef INNER
 Function .onInit
-!ifdef INNER
- 
-  ; If INNER is defined, then we aren't supposed to do anything except write out
-  ; the uninstaller.  This is better than processing a command line option as it means
-  ; this entire code path is not present in the final (real) installer.
-  SetSilent silent
-  !ifndef UNINSTALLER_OUTPUT
-    !error "INNER requires UNINSTALLER_OUTPUT"
-  !endif
-  ClearErrors
-  WriteUninstaller "${UNINSTALLER_OUTPUT}"
-  IfErrors generator_failed
-  SetErrorLevel 0
-  Quit  ; just bail out quickly when running the "inner" installer
-generator_failed:
-  SetErrorLevel 1
-  Quit
-!else
   ${IfNot} ${AtLeastWin7}
     MessageBox MB_OK "$(win7Msg)"
     Quit
@@ -652,5 +646,5 @@ generator_failed:
     SectionSetFlags ${RockusbDriver} ${SF_RO}
     SectionSetText ${RockusbDriver} "Rockchip USB driver (requires Windows 10 or 11)"
   ${EndIf}
-!endif
 FunctionEnd
+!endif
