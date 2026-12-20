@@ -92,3 +92,17 @@ for (const [maker, expected] of [["radxa", ["new", "previous"]], ["openhd", ["x2
     assert.ok(images[0].description.includes("RC3") && images[1].description.includes("RC2"))
 }
 console.log("Side-by-side RC2 and RC3 selection passed")
+
+// Signed links change on refresh. Ticket text must never select a board.
+context.osmodel.entries = [{ name: "USB" }, { name: "Custom" }]
+context.githubDevImageCount = 0
+const pc = candidate("x86", "3.0-albatros-rc3", "2026-12-20", "download?ticket=abcrpi123&archive=.xz")
+const pi = candidate("pi-bullseye", "3.0-albatros-rc2", "2026-12-19", "download#x21")
+context.populateGithubDevImages({ artifacts: [pc, pi] })
+for (const [maker, artifact] of [["x86", pc], ["raspberry-pi", pi]]) {
+    const group = context.osmodel.entries.find(x => x.manufacturer === maker)
+    assert.ok(group, "Expected hardware group " + maker)
+    const images = JSON.parse(group.subitems_json)[0].subitems
+    assert.deepStrictEqual(images.map(x => x.url), [artifact.archive_download_url])
+}
+console.log("Signed URL hardware grouping passed")
