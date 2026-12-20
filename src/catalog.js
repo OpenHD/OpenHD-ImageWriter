@@ -30,7 +30,8 @@ function _text(entry) {
             String(entry._catalog_context || "") + " " +
             String(entry.name || "") + " " +
             String(entry.description || "") + " " +
-            String(entry.url || "")).toLowerCase()
+            // Keep filename hints, excluding opaque tickets and fragments.
+            String(entry.url || "").split(/[?#]/)[0]).toLowerCase()
 }
 
 function _contains(value, words) {
