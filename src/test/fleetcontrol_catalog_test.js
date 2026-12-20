@@ -64,3 +64,31 @@ assert.strictEqual(zero3w.subitems[0].extract_sha256, "b".repeat(64))
 assert.strictEqual(context.osmodel.entries.at(-1).name, "Custom")
 assert.strictEqual(context.osmodel.entries.at(-2).name, "USB")
 console.log("FleetControl catalog tests passed")
+
+// An older verified RC stays selectable after the next one is promoted.
+context.osmodel.entries = [{ name: "USB" }, { name: "Custom" }]
+context.githubDevImageCount = 0
+function candidate(platform, version, date, path) {
+    const stem = platform === "x21b" ? "firmware-x21b-" : "openhd-image-" + platform + "-"
+    const filename = stem + version + "-" + date + (platform === "x21b" ? ".zip" : ".img.xz")
+    return { name: stem + version, platform, filename, created_at: date,
+             archive_download_url: "https://example/" + path, extract_sha256: path }
+}
+context.populateGithubDevImages({ artifacts: [
+    candidate("radxa-zero3w", "3.0-albatros-rc2", "2026-12-10", "old"),
+    candidate("radxa-zero3w", "3.0-albatros-rc3", "2026-12-20", "new"),
+    candidate("radxa-zero3w", "3.0.0-rc2", "2026-12-15", "previous"),
+    { ...candidate("radxa-zero3w", "3.0.0-rc2", "2026-12-16", "expired"), expired: true },
+    candidate("x21b", "3-0-albatros-rc2", "2026-12-15", "x21-old"),
+    candidate("x21b", "3-0-albatros-rc3", "2026-12-20", "x21-new"),
+    candidate("x21b-update", "3.0-albatros-rc2", "2026-12-15", "not-flashable")
+] })
+assert.strictEqual(context.githubDevImageCount, 4)
+for (const [maker, expected] of [["radxa", ["new", "previous"]], ["openhd", ["x21-new", "x21-old"]]]) {
+    const group = context.osmodel.entries.find(x => x.manufacturer === maker)
+    const images = JSON.parse(group.subitems_json)[0].subitems
+    assert.deepStrictEqual(images.map(x => x.extract_sha256), expected)
+    assert.deepStrictEqual(images.map(x => x.url), expected.map(x => "https://example/" + x))
+    assert.ok(images[0].description.includes("RC3") && images[1].description.includes("RC2"))
+}
+console.log("Side-by-side RC2 and RC3 selection passed")

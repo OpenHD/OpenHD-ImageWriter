@@ -544,13 +544,24 @@ Rectangle {
             var images = []
             for (var i = 0; i < artifacts.length; ++i) {
                 var artifact = artifacts[i]
-                if (!isFlashableGithubArtifact(artifact))
+                if (!isFlashableGithubArtifact(artifact) || !artifact.archive_download_url || artifact.expired)
                     continue
 
+                // Keep one verified build per release candidate and platform.
+                // X21 also ships with dots converted to hyphens for older writers.
+                var identity = [artifact.version, artifact.filename, artifact.name].join(" ")
+                var rc = identity.match(/(?:^|[^0-9])3[.-]0(?:[.-]0)?(?:-albatros)?-rc([0-9]+)(?=$|[. _-])/i)
                 var key = String(artifact.platform || "") || githubArtifactKey(artifact.name)
-                if (latest[key])
+                // Keep the original newest-only rule for unversioned snapshots.
+                if (!rc && latest[key])
                     continue
                 latest[key] = true
+                if (rc) {
+                    var releaseKey = key + ":3.0-rc" + rc[1]
+                    if (latest[releaseKey])
+                        continue
+                    latest[releaseKey] = true
+                }
 
                 var created = String(artifact.created_at || "").substring(0, 10)
                 images.push({
@@ -566,7 +577,8 @@ Rectangle {
                     "subitems_url": "",
                     "subitems_json": "",
                     "name": String(artifact.name),
-                    "description": qsTr("Latest verified development image - %1").arg(created),
+                    "description": rc ? qsTr("OpenHD 3.0 RC%1").arg(rc[1]) + " · " + created
+                                      : qsTr("Latest verified development image - %1").arg(created),
                     "tooltip": "",
                     "website": String(artifact.url || ""),
                     "init_format": "systemd"
