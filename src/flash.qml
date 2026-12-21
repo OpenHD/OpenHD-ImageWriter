@@ -550,14 +550,17 @@ Rectangle {
                 // Keep one verified build per release candidate and platform.
                 // X21 also ships with dots converted to hyphens for older writers.
                 var identity = [artifact.version, artifact.filename, artifact.name].join(" ")
-                var rc = identity.match(/(?:^|[^0-9])3[.-]0(?:[.-]0)?(?:-albatros)?-rc([0-9]+)(?=$|[. _-])/i)
+                var rc = identity.match(/(?:^|[^0-9])3[.-]0(?:[.-]0)?(?:-albatros)?-rc([0-9]+)(?:[.]([0-9]+)|-([0-9]{1,2})(?=-[0-9]{4}-))?(?=$|[. _-])/i)
+                // X21 USB filenames replace dots with hyphens before the date.
+                var revision = rc && (rc[2] || rc[3])
+                var candidate = rc ? rc[1] + (revision ? "." + revision : "") : ""
                 var key = String(artifact.platform || "") || githubArtifactKey(artifact.name)
                 // Keep the original newest-only rule for unversioned snapshots.
                 if (!rc && latest[key])
                     continue
                 latest[key] = true
                 if (rc) {
-                    var releaseKey = key + ":3.0-rc" + rc[1]
+                    var releaseKey = key + ":3.0-rc" + candidate
                     if (latest[releaseKey])
                         continue
                     latest[releaseKey] = true
@@ -577,7 +580,7 @@ Rectangle {
                     "subitems_url": "",
                     "subitems_json": "",
                     "name": String(artifact.name),
-                    "description": rc ? qsTr("OpenHD 3.0 RC%1").arg(rc[1]) + " · " + created
+                    "description": rc ? qsTr("OpenHD 3.0 RC%1").arg(candidate) + " · " + created
                                       : qsTr("Latest verified development image - %1").arg(created),
                     "tooltip": "",
                     "website": String(artifact.url || ""),

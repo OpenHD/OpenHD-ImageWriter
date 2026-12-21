@@ -93,6 +93,22 @@ for (const [maker, expected] of [["radxa", ["new", "previous"]], ["openhd", ["x2
 }
 console.log("Side-by-side RC2 and RC3 selection passed")
 
+// Fractional RCs replace the current candidate while retaining RC2.
+context.osmodel.entries = [{ name: "USB" }, { name: "Custom" }]
+context.githubDevImageCount = 0
+context.populateGithubDevImages({ artifacts: [
+    candidate("x21b", "3-0-albatros-rc3-5", "2026-12-21", "usb"),
+    candidate("radxa-zero3w", "3.0-albatros-rc3.5", "2026-12-21", "sd"),
+    candidate("radxa-zero3w", "3.0-albatros-rc2", "2026-12-10", "old")
+] })
+assert.strictEqual(context.githubDevImageCount, 3)
+for (const maker of ["radxa", "openhd"]) {
+    const group = context.osmodel.entries.find(x => x.manufacturer === maker)
+    const images = JSON.parse(group.subitems_json)[0].subitems
+    assert.ok(images[0].description.includes("RC3.5"))
+    if (maker === "radxa") assert.ok(images[1].description.includes("RC2"))
+}
+
 // Signed links change on refresh. Ticket text must never select a board.
 context.osmodel.entries = [{ name: "USB" }, { name: "Custom" }]
 context.githubDevImageCount = 0
