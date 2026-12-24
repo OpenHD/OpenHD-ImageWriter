@@ -26,7 +26,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
 # Adding headers explicity so they are displayed in Qt Creator
-set(HEADERS offlinemaps/offlinemapbuilder.h config.h archivepathvalidator.h certificatevalidator.h blockbatcher.h curlnetworkconfig.h curlretrypolicy.h diskformatter.h partitionimagereader.h drivesafetypolicy.h drivelist/drivelist.h file_operations.h ringbuffer.h writeprogresswatchdog.h openhdimagecustomizer.h openhdstorageselector.h openhdstorageservice.h imagewriter.h networkaccessmanagerfactory.h nan.h drivelistitem.h drivelistmodel.h drivelistmodelpollthread.h rockchipdevice.h rockchipfirmwarelayout.h nxpflashthread.h driveformatthread.h powersaveblocker.h cli.h
+set(HEADERS offlinemaps/offlinemapbuilder.h config.h diagnosticreporter.h archivepathvalidator.h certificatevalidator.h blockbatcher.h curlnetworkconfig.h curlretrypolicy.h diskformatter.h partitionimagereader.h drivesafetypolicy.h drivelist/drivelist.h file_operations.h ringbuffer.h writeprogresswatchdog.h openhdimagecustomizer.h openhdstorageselector.h openhdstorageservice.h imagewriter.h networkaccessmanagerfactory.h nan.h drivelistitem.h drivelistmodel.h drivelistmodelpollthread.h rockchipdevice.h rockchipfirmwarelayout.h nxpflashthread.h driveformatthread.h powersaveblocker.h cli.h
     downloadthread.h downloadextractthread.h localfileextractthread.h updateuploadthread.h dependencies/mountutils/src/mountutils.hpp dependencies/sha256crypt/sha256crypt.h)
 
 # Add dependencies
@@ -94,7 +94,7 @@ if (NOT atomicbuiltin)
         endif()
 endif()
 
-set(SOURCES "offlinemaps/offlinemapbuilder.cpp" "main.cpp" "fatimagewriter.cpp" "rockchipconfiguration.cpp" "dependencies/fatfs/ff.c" "dependencies/fatfs/ffunicode.c" "archivepathvalidator.cpp" "certificatevalidator.cpp" "blockbatcher.cpp" "curlnetworkconfig.cpp" "curlretrypolicy.cpp" "diskformatter.cpp" "partitionimagereader.cpp" "drivesafetypolicy.cpp" "file_operations.cpp" "ringbuffer.cpp" "writeprogresswatchdog.cpp" "openhdimagecustomizer.cpp" "openhdstorageselector.cpp" "openhdstorageservice.cpp" "imagewriter.cpp" "appupdater.cpp" "networkaccessmanagerfactory.cpp"
+set(SOURCES "offlinemaps/offlinemapbuilder.cpp" "main.cpp" "fatimagewriter.cpp" "rockchipconfiguration.cpp" "dependencies/fatfs/ff.c" "dependencies/fatfs/ffunicode.c" "archivepathvalidator.cpp" "certificatevalidator.cpp" "blockbatcher.cpp" "curlnetworkconfig.cpp" "curlretrypolicy.cpp" "diskformatter.cpp" "partitionimagereader.cpp" "drivesafetypolicy.cpp" "file_operations.cpp" "ringbuffer.cpp" "writeprogresswatchdog.cpp" "openhdimagecustomizer.cpp" "openhdstorageselector.cpp" "openhdstorageservice.cpp" "imagewriter.cpp" "appupdater.cpp" "diagnosticreporter.cpp" "networkaccessmanagerfactory.cpp"
     "drivelistitem.cpp" "drivelistmodel.cpp" "drivelistmodelpollthread.cpp" "rockchipdevice.cpp" "rockchipfirmwarelayout.cpp" "rockchipflashthread.cpp" "nxpflashthread.cpp" "downloadthread.cpp" "downloadextractthread.cpp"
      "driveformatthread.cpp" "localfileextractthread.cpp" "powersaveblocker.cpp" "updateuploadthread.cpp" "qml.qrc" "dependencies/sha256crypt/sha256crypt.c" "cli.cpp")
 
@@ -563,6 +563,12 @@ if(BUILD_TESTING)
     target_link_libraries(appupdater_tests PRIVATE Qt5::Core Qt5::Network Qt5::Gui)
     add_dependencies(appupdater_tests OpenHDImageWriterBuildVersion)
     add_test(NAME appupdater_feed COMMAND appupdater_tests)
+
+    add_executable(diagnosticreporter_tests test/diagnosticreporter_test.cpp diagnosticreporter.cpp diagnosticreporter.h appupdater.cpp appupdater.h)
+    target_include_directories(diagnosticreporter_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+    target_link_libraries(diagnosticreporter_tests PRIVATE Qt5::Core Qt5::Network Qt5::Gui)
+    add_dependencies(diagnosticreporter_tests OpenHDImageWriterBuildVersion)
+    add_test(NAME diagnostic_reports COMMAND diagnosticreporter_tests)
     qt5_add_resources(SETTINGS_TEST_RESOURCES test/settings-test.qrc)
     add_executable(openhd_backend_tests
         ${SETTINGS_TEST_RESOURCES}

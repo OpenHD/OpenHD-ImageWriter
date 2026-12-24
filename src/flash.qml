@@ -2316,6 +2316,13 @@ Rectangle {
     MsgPopup {
         id: msgpopup
         property bool retryRequiresTarget: false
+        property string reportedError: ""
+        property string reportedImage: ""
+        property string reportedStorage: ""
+        onReport: {
+            if (mainWindow && mainWindow.reportProblem)
+                mainWindow.reportProblem(reportedError, reportedImage, reportedStorage)
+        }
         retryButtonText: retryRequiresTarget ? qsTr("CHOOSE STORAGE AGAIN") : qsTr("RETRY")
         onRetry: {
             retryButton = false
@@ -2637,6 +2644,10 @@ Rectangle {
         msgpopup.retryButton = downloadFailure || msgpopup.retryRequiresTarget
         msgpopup.resetButton = downloadFailure
         msgpopup.showCloseIcon = !downloadFailure
+        msgpopup.reportButton = true
+        msgpopup.reportedError = msg
+        msgpopup.reportedImage = osbutton.text
+        msgpopup.reportedStorage = dstbutton.text
         msgpopup.openPopup()
         resetWriteButton()
         if (msgpopup.retryRequiresTarget)

@@ -320,6 +320,10 @@ ImButton {
                                 if (mainWindow && mainWindow.checkForUpdate)
                                     mainWindow.checkForUpdate(true)
                             }
+                            onReportRequested: {
+                                if (mainWindow && mainWindow.reportProblem)
+                                    mainWindow.reportProblem("", "", "")
+                            }
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             Layout.preferredWidth: (parent.width - parent.columnSpacing) / parent.columns
