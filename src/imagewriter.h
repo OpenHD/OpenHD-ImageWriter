@@ -102,8 +102,7 @@ public:
 
     /* Stop polling the list of available drives */
     Q_INVOKABLE void stopDriveListPolling();
-    Q_INVOKABLE QString chooseStorageLoader(bool nxp);
-    Q_INVOKABLE bool storageBoardOperation(bool nxp, const QString &loader, const QString &confirmed);
+    Q_INVOKABLE bool storageBoardOperation(const QString &model, const QString &confirmed);
     Q_INVOKABLE bool formatRemovableDisk(const QString &device, const QString &token);
     Q_INVOKABLE bool formatRecordingCard(const QString &device, const QString &selectionToken, quint64 partitionBytes);
 

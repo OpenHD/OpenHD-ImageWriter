@@ -11,6 +11,8 @@ See the [Code signing policy](https://github.com/OpenHD/OpenHD/blob/dev-release/
 and [Windows signing instructions](doc/signpath.md) for Windows packages.
 
 
+See [Storage tools](doc/storage-tools.md) for FAT32 formatting and SD boot preparation on ORQA and Luckfox boards.
+
 ## License
 
 The main code of the Imaging Utility is made available under the terms of the Apache license.

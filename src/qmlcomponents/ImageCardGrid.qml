@@ -43,7 +43,7 @@ Item {
     Component.onCompleted: refreshDisplayEntries()
     readonly property int pageCount: Math.max(1, Math.ceil(displayEntries.length / 6))
     readonly property bool paged: displayEntries.length > 6
-    readonly property real gridWidth: width - (paged ? 46 : 0)
+    readonly property real gridWidth: width
     readonly property int visibleCardCount: Math.min(6, Math.max(0,
         displayEntries.length - pageIndex * 6))
     readonly property int responsiveColumns: gridWidth >= 640 ? 3
@@ -52,7 +52,7 @@ Item {
                                           ? Math.max(1, visibleCardCount)
                                           : (visibleCardCount <= 4 ? 2 : 3)
     readonly property int columnCount: Math.min(responsiveColumns, contentColumns)
-    readonly property real cardWidth: (gridWidth - ((columnCount - 1) * 10)) / columnCount
+    readonly property real cardWidth: Math.floor((gridWidth - ((columnCount - 1) * 10)) / columnCount)
     readonly property real cardHeight: visibleCardCount <= 2 && gridWidth >= 600 ? 220
                                        : (visibleCardCount < 6 && gridWidth >= 420 ? 194 : 174)
     readonly property real logoSize: cardHeight >= 210 ? 72
@@ -288,9 +288,55 @@ Item {
         return entries
     }
 
+    Row {
+        id: pagination
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 4
+        spacing: 6
+        visible: root.paged
+        readonly property int slots: Math.min(root.pageCount, 5)
+        readonly property int firstPage: Math.max(0, Math.min(root.pageIndex - 2, root.pageCount - slots))
+
+        Repeater {
+            model: pagination.slots + 2
+            Button {
+                readonly property bool previous: index === 0
+                readonly property bool next: index === pagination.slots + 1
+                readonly property int page: pagination.firstPage + index
+                readonly property bool selected: !previous && !next && page === root.pageIndex + 1
+                width: 34
+                height: 32
+                hoverEnabled: true
+                enabled: previous ? root.pageIndex > 0 : next ? root.pageIndex + 1 < root.pageCount : true
+                text: previous ? "‹" : next ? "›" : String(page)
+                Accessible.name: previous ? qsTr("Previous page") : next ? qsTr("Next page") : qsTr("Page %1").arg(page)
+                background: Rectangle {
+                    radius: 7
+                    color: parent.selected ? "#1076ac" : parent.hovered ? "#163d52" : "#102b3c"
+                    border.color: parent.activeFocus ? "#68caff" : parent.selected ? "#2395c9" : "#21485c"
+                    opacity: parent.enabled ? 1 : 0.45
+                }
+                contentItem: Text {
+                    text: parent.text
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    font.pixelSize: parent.previous || parent.next ? 21 : 13
+                    font.weight: Font.DemiBold
+                    color: !parent.enabled ? "#506a79" : parent.selected ? "white" : "#c5e0ed"
+                }
+                onClicked: {
+                    root.pageIndex = previous ? root.pageIndex - 1 : next ? root.pageIndex + 1 : page - 1
+                    scroll.contentY = 0
+                }
+            }
+        }
+    }
+
     Flickable {
         id: scroll
         anchors.fill: parent
+        anchors.bottomMargin: root.paged ? 46 : 0
         contentWidth: width
         contentHeight: content.implicitHeight + 4
         boundsBehavior: Flickable.StopAtBounds
@@ -496,46 +542,6 @@ Item {
                     }
                 }
 
-                Button {
-                    id: pageArrow
-                    anchors.top: cardFlow.top
-                    anchors.bottom: parent.bottom
-                    anchors.right: parent.right
-                    width: root.paged ? 36 : 0
-                    visible: root.paged
-                    padding: 0
-                    hoverEnabled: true
-
-                    background: Rectangle {
-                        radius: 10
-                        color: pageArrow.down ? "#154461"
-                              : pageArrow.hovered ? "#123b54" : "#0e2b3d"
-                        border.width: 1
-                        border.color: pageArrow.hovered ? "#2c82ad" : "#1b536f"
-                    }
-
-                    contentItem: Column {
-                        anchors.centerIn: parent
-                        spacing: 8
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: root.pageIndex < root.pageCount - 1 ? "→" : "←"
-                            color: "#e7f3f8"
-                            font.pixelSize: 24
-                        }
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: (root.pageIndex + 1) + "/" + root.pageCount
-                            color: "#86aabd"
-                            font.pixelSize: 9
-                        }
-                    }
-
-                    onClicked: {
-                        root.pageIndex = root.pageIndex < root.pageCount - 1
-                                ? root.pageIndex + 1 : 0
-                    }
-                }
             }
 
             // Reserve precisely the height missing between the two Local Images

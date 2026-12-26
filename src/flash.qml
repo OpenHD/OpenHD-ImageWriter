@@ -2173,10 +2173,12 @@ Rectangle {
         modal: true
         focus: true
         closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
-        readonly property bool disk: storageKind.currentIndex === 0
-        readonly property bool nxp: storageKind.currentIndex === 1
+        readonly property bool disk: kind === 0
+        readonly property bool nxp: kind === 1
         property var card: null
-        property string loader: ""
+        property int kind: 0
+        readonly property string board: nxp ? "orqa" : pico.currentIndex < 0 ? "" :
+            ["pro-max-nand", "mini-nand", "ultra", "ultra-w", "zero"][pico.currentIndex]
         property string target: ""
         property string failure: ""
         property bool busy: false
@@ -2195,7 +2197,7 @@ Rectangle {
             scanning = scan
             busy = true
             var started = disk ? imageWriter.formatRemovableDisk(card.device, card.token)
-                                : imageWriter.storageBoardOperation(nxp, loader, scan ? "" : target)
+                                : imageWriter.storageBoardOperation(board, scan ? "" : target)
             if (!started) finish("", qsTr("ImageWriter is busy. Try again when the current operation finishes."))
         }
         function finish(id, error) {
@@ -2213,8 +2215,8 @@ Rectangle {
         }
         onAboutToShow: {
             done = false
-            storageKind.currentIndex = 0
-            loader = ""
+            kind = 0
+            pico.currentIndex = -1
             resetSelection()
             imageWriter.startDriveListPolling()
         }
@@ -2234,33 +2236,43 @@ Rectangle {
                 font.pixelSize: 19
                 font.bold: true
             }
-            ComboBox {
-                id: storageKind
+            RowLayout {
                 Layout.fillWidth: true
+                spacing: 6
                 enabled: !storagePopup.busy
                 visible: !storagePopup.done
-                model: [qsTr("Format removable disk • FAT32"), qsTr("Erase ORQA / NXP i.MX8MP eMMC"),
-                        qsTr("Erase Luckfox RV1106 / RV1103 NAND or eMMC")]
-                onActivated: {
-                    storagePopup.loader = ""
-                    storagePopup.resetSelection()
+                Repeater {
+                    model: [qsTr("Disk / SD card"), qsTr("ORQA / NXP"), qsTr("Luckfox Pico")]
+                    ModernActionButton {
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        text: modelData
+                        primary: index === storagePopup.kind
+                        onClicked: {
+                            if (index === storagePopup.kind) return
+                            storagePopup.kind = index
+                            pico.currentIndex = -1
+                            storagePopup.resetSelection()
+                        }
+                    }
                 }
             }
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
+                font.pixelSize: 14
                 color: "#dce8ef"
                 text: storagePopup.done
                     ? (storagePopup.disk ? qsTr("Safely eject the disk before removing it.")
                        : qsTr("Power off the board, insert a bootable SD card and select SD boot if required. If it does not boot, use USB recovery to restore firmware."))
-                    : storagePopup.busy ? (storagePopup.scanning ? qsTr("Checking USB connection…")
+                    : storagePopup.busy ? (storagePopup.scanning ? qsTr("Checking the board loader and USB connection…")
                        : qsTr("Keep the device connected and powered until the operation finishes."))
                     : storagePopup.disk ? qsTr("Select a removable USB disk or SD card. This replaces all partitions with a single FAT32 volume.")
-                    : qsTr("Remove the SD card and connect only this board. Use the loader from its extracted firmware. ") +
-                      (storagePopup.nxp ? qsTr("Enter USB serial download mode. Requires uuu and ORQA bootloader.img.")
-                       : qsTr("Enter MaskROM mode. Requires upgrade_tool and MiniLoaderAll.bin or download.bin."))
+                    : storagePopup.nxp
+                      ? qsTr("Remove the SD card and connect one ORQA i.MX8MP in USB serial download mode.")
+                      : qsTr("Remove the SD card and connect one Pico in MaskROM mode.")
             }
-            ComboBox {
+            ModernComboBox {
                 id: disks
                 Layout.fillWidth: true
                 visible: storagePopup.disk && !storagePopup.done
@@ -2280,25 +2292,37 @@ Rectangle {
             RowLayout {
                 visible: !storagePopup.disk && !storagePopup.done
                 enabled: !storagePopup.busy
-                ModernActionButton {
-                    text: qsTr("Choose loader…")
-                    onClicked: {
-                        storagePopup.resetSelection()
-                        storagePopup.loader = imageWriter.chooseStorageLoader(storagePopup.nxp)
-                    }
+                ModernComboBox {
+                    id: pico
+                    Layout.fillWidth: true
+                    visible: !storagePopup.nxp
+                    currentIndex: -1
+                    model: ["Pico Pro / Max", "Pico Mini", "Pico Ultra", "Pico Ultra W", "Pico Zero"]
+                    displayText: currentIndex < 0 ? qsTr("Choose your Pico model") : currentText
+                    onCurrentIndexChanged: if (storagePopup.visible) storagePopup.resetSelection()
                 }
                 Label {
                     Layout.fillWidth: true
-                    color: "#dce8ef"
-                    text: storagePopup.loader
-                    textFormat: Text.PlainText
-                    elide: Text.ElideLeft
+                    visible: storagePopup.nxp
+                    text: qsTr("ORQA DTK / EVK  •  eMMC")
+                    color: "#e7f0f5"
+                    font.bold: true
                 }
                 ModernActionButton {
                     text: qsTr("Scan USB")
-                    enabled: storagePopup.loader.length > 0
+                    primary: true
+                    enabled: storagePopup.board.length > 0
                     onClicked: storagePopup.start(true)
                 }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: !storagePopup.disk && !storagePopup.done && !storagePopup.busy
+                text: storagePopup.target.length ? qsTr("Loader verified  •  USB %1").arg(storagePopup.target)
+                                                 : qsTr("Requires %1  •  The first scan downloads and verifies the loader.").arg(storagePopup.nxp ? "uuu" : "upgrade_tool")
+                color: storagePopup.target.length ? "#68d6ad" : "#99b7c8"
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
             }
             Label {
                 Layout.fillWidth: true
@@ -2307,7 +2331,7 @@ Rectangle {
                 text: storagePopup.failure || (storagePopup.target.length ?
                       qsTr("All data on %1 will be lost.").arg(storagePopup.target) +
                       (storagePopup.disk ? "" : qsTr(" This removes the onboard bootloader. SD boot depends on board settings and is not guaranteed.")) : "")
-                wrapMode: Text.WrapAnywhere
+                wrapMode: Text.Wrap
                 color: "#ffba93"
             }
             TextField {
@@ -2318,6 +2342,13 @@ Rectangle {
                 placeholderText: qsTr("Type ERASE to confirm")
                 color: "#ffffff"
                 selectByMouse: true
+                leftPadding: 12
+                implicitHeight: 40
+                background: Rectangle {
+                    radius: 6
+                    color: "#0a1e2b"
+                    border.color: confirmation.activeFocus ? "#28a7ef" : "#31566b"
+                }
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -2394,7 +2425,7 @@ Rectangle {
                 wrapMode: Text.Wrap
             }
 
-            ComboBox {
+            ModernComboBox {
                 id: recordingCardChoice
                 objectName: "recordingCardChoice"
                 property var selectedCard: null

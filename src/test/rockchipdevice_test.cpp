@@ -5,6 +5,7 @@
 
 #include "rockchipdevice.h"
 #include "storageerase.h"
+#include "storageloader.h"
 #include "rockchipimageverify.h"
 #include <QBuffer>
 #include <cstring>
@@ -78,9 +79,16 @@ static bool testStorageErase()
         !luckfoxTarget({}).isEmpty()) return false;
     dev.productId = 0x110f;
     if (!luckfoxTarget({dev}).isEmpty()) return false;
+    if (StorageLoader::lookup("") || StorageLoader::lookup("x21")) return false;
+    for (const auto model : {"orqa", "pro-max-nand", "mini-nand", "ultra", "ultra-w", "zero"}) {
+        const auto *source = StorageLoader::lookup(model);
+        if (!source || source->nxp() != (QString(model) == "orqa") ||
+            !source->url().startsWith("https://") || strlen(source->sha256) != 64) return false;
+    }
     const auto script = orqaScript();
     return script.count("mmc erase") == 3 && !script.contains("mmc dev 1") &&
-           script.indexOf("mmc reg read") < script.indexOf("mmc erase") &&
+           !script.contains("mmc reg") && script.contains("itest.l *40400018") &&
+           script.indexOf("itest.l *40400018") < script.indexOf("mmc erase") &&
            script.endsWith("mmc partconf 2 0 0 0\nFB: done\n");
 }
 

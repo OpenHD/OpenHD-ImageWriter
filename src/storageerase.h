@@ -33,38 +33,42 @@ inline QString nxpPort(const QString &listing)
 }
 
 // ORQA i.MX8MP uses USDHC3 (mmc 2). Boot the supplied U-Boot in RAM.
-// Read EXT_CSD first so unsupported loaders fail before the first erase.
-// SEC_COUNT is little endian, BOOT_SIZE_MULT counts 128 KiB units.
-// U-Boot setexpr and mmc erase use hexadecimal. Never touch RPMB or fuses.
+// The ORQA 2024.04 loader lacks mmc reg. Read the primary GPT's alternate
+// LBA and verify its reciprocal header before clearing the GPT-covered area.
+// Clear the first MiB (including the boot signature) in each boot partition.
+// No SD, RPMB or fuse commands. U-Boot numbers are hexadecimal.
 inline QByteArray orqaScript()
 {
-    return R"(uuu_version 1.4.149
+    return R"(uuu_version 1.4.193
 CFG: FB: -vid 0x35b6 -pid 0x0200
 CFG: FB: -vid 0x35b6 -pid 0x0210
 SDPS: boot -scanterm -f bootloader.img -scanlimited 0x800000
 SDPV: delay 1000
 SDPV: write -f bootloader.img -skipspl -scanterm -scanlimited 0x800000
 SDPV: jump -scanlimited 0x800000
+FB: ucmd setenv fastboot_dev mmc
+FB: ucmd setenv mmcdev 2
 FB: ucmd mmc dev 2 0
 FB: ucmd mmc partconf 2
-FB: ucmd mmc reg read extcsd 226 bootmult
-FB: ucmd mmc reg read extcsd 215 sectors
-FB: ucmd mmc reg read extcsd 214 byte2
-FB: ucmd mmc reg read extcsd 213 byte1
-FB: ucmd mmc reg read extcsd 212 byte0
-FB: ucmd setexpr bootblocks ${bootmult} * 100
-FB: ucmd setexpr sectors ${sectors} * 100
-FB: ucmd setexpr sectors ${sectors} + ${byte2}
-FB: ucmd setexpr sectors ${sectors} * 100
-FB: ucmd setexpr sectors ${sectors} + ${byte1}
-FB: ucmd setexpr sectors ${sectors} * 100
-FB: ucmd setexpr sectors ${sectors} + ${byte0}
-FB: ucmd itest.l ${bootblocks} -gt 0
-FB: ucmd itest.l ${sectors} -gt 0
+FB: ucmd mmc read 40400000 1 1
+FB: ucmd itest.l *40400000 == 20494645
+FB: ucmd itest.l *40400004 == 54524150
+FB: ucmd itest.l *40400024 == 0
+FB: ucmd setexpr.l last *40400020
+FB: ucmd itest.l ${last} -gt 8000
+FB: ucmd mmc read 40400000 ${last} 1
+FB: ucmd itest.l *40400000 == 20494645
+FB: ucmd itest.l *40400004 == 54524150
+FB: ucmd itest.l *40400018 == ${last}
+FB: ucmd itest.l *40400020 == 1
+FB: ucmd setexpr sectors ${last} + 1
 FB: ucmd mmc dev 2 1
-FB[-t 60000]: ucmd mmc erase 0 ${bootblocks}
+FB: ucmd mmc read 40400000 7ff 1
 FB: ucmd mmc dev 2 2
-FB[-t 60000]: ucmd mmc erase 0 ${bootblocks}
+FB: ucmd mmc read 40400000 7ff 1
+FB[-t 60000]: ucmd mmc erase 0 800
+FB: ucmd mmc dev 2 1
+FB[-t 60000]: ucmd mmc erase 0 800
 FB: ucmd mmc dev 2 0
 FB[-t 1200000]: ucmd mmc erase 0 ${sectors}
 FB: ucmd mmc partconf 2 0 0 0

@@ -10,20 +10,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtConcurrent/QtConcurrentRun>
-#ifndef QT_NO_WIDGETS
-#include <QFileDialog>
-#endif
-
-QString ImageWriter::chooseStorageLoader(bool nxp)
-{
-#ifndef QT_NO_WIDGETS
-    return QFileDialog::getOpenFileName(nullptr, tr("Select the loader from the extracted board firmware"),
-        QString(), nxp ? tr("ORQA loader (bootloader.img)") : tr("Luckfox loader (MiniLoaderAll.bin download.bin)"));
-#else
-    Q_UNUSED(nxp)
-    return {};
-#endif
-}
+#include "storageloader.h"
 
 namespace {
 QString findTool(bool nxp)
@@ -58,23 +45,20 @@ QString runTool(const QString &tool, const QStringList &args, const QString &dir
 
 struct Result { QString target, error; };
 
-Result boardOperation(bool nxp, const QString &loader, const QString &confirmed)
+Result boardOperation(const QString &model, const QString &confirmed)
 {
+    const auto *source = StorageLoader::lookup(model);
+    if (!source) return {{}, QObject::tr("Choose a supported board.")};
+    const bool nxp = source->nxp();
     QTemporaryDir dir;
     if (!dir.isValid()) return {{}, QObject::tr("Cannot create working directory.")};
     const QString tool = findTool(nxp);
     if (tool.isEmpty())
         return {{}, QObject::tr("Install %1 in PATH or beside ImageWriter.").arg(nxp ? "uuu" : "upgrade_tool")};
 
-    QFile file(loader);
-    if (!file.open(QIODevice::ReadOnly) || file.size() < 512 || file.size() > 32*1024*1024)
-        return {{}, QObject::tr("Select a valid loader from the extracted firmware.")};
-    const QByteArray data = file.readAll();
-    if (data.size() != file.size() || (nxp ?
-            (QFileInfo(loader).fileName() != "bootloader.img" || !data.contains("U-Boot") ||
-             !data.contains("mmc") || !data.contains("fastboot")) :
-            !rockchipLoaderMatchesDevice(data, 0x2207, 0x110c)))
-        return {{}, QObject::tr("The loader does not match the selected device family.")};
+    const auto data = StorageLoader::load(*source, confirmed.isEmpty());
+    if (data.isEmpty() || (!nxp && !rockchipLoaderMatchesDevice(data, 0x2207, 0x110c)))
+        return {{}, QObject::tr("Could not verify the board loader. Check your connection and scan again.")};
 
     QString output, target;
     if (nxp) {
@@ -109,9 +93,9 @@ Result boardOperation(bool nxp, const QString &loader, const QString &confirmed)
 }
 }
 
-bool ImageWriter::storageBoardOperation(bool nxp, const QString &loader, const QString &confirmed)
+bool ImageWriter::storageBoardOperation(const QString &model, const QString &confirmed)
 {
-    if (isBusy() || loader.isEmpty()) return false;
+    if (isBusy() || model.isEmpty()) return false;
     _storageToolBusy = true;
     auto *watcher = new QFutureWatcher<Result>(this);
     connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher] {
@@ -120,8 +104,8 @@ bool ImageWriter::storageBoardOperation(bool nxp, const QString &loader, const Q
         _storageToolBusy = false;
         emit storageBoardFinished(result.target, result.error);
     });
-    watcher->setFuture(QtConcurrent::run([nxp, loader, confirmed] {
-        return boardOperation(nxp, loader, confirmed);
+    watcher->setFuture(QtConcurrent::run([model, confirmed] {
+        return boardOperation(model, confirmed);
     }));
     return true;
 }
