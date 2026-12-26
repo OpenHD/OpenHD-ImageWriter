@@ -159,3 +159,20 @@ assert.strictEqual(stableX20[2].line_note, "2.5 (no longer maintained)")
 const nextX20 = lined.find(g => g.channel === "development").subitems[0].subitems
 assert.strictEqual(nextX20[0].description, "3.0 Albatros (next release)")
 console.log("catalog with release lines: ok")
+
+const ascent = {images: [
+    {name:"OpenHD RC4 · Ascent Lite+ 472 USB", kind:"update", channel:"development",
+     url:"https://igor.openhdfpv.org/download/file/id/Ascent_H_Sky_18_21_10.img", extract_sha256:"a".repeat(64)},
+    {name:"OpenHD RC4 · VRX Pro", kind:"image", channel:"development", extract_size:3422552064,
+     url:"https://igor.openhdfpv.org/download/file/id/OpenHD-Ascent-VRX-Pro-5.10.198-ArtLink-x21.img.xz"},
+    {name:"Other update",kind:"update",channel:"development",url:"https://example.com/other.ohd"}
+]}
+const devAscent = context.normalise(ascent,"en","flash")
+assert.strictEqual(devAscent.length,1)
+assert.strictEqual(devAscent[0].channel,"development")
+assert.strictEqual(devAscent[0].name,"Caddx Ascent")
+assert.strictEqual(devAscent[0].subitems.length,2)
+assert.strictEqual(devAscent[0].subitems[0].platform,"ascent-vrx-pro")
+assert.strictEqual(devAscent[0].subitems[1].platform,"ascent-lite-plus-472")
+assert.strictEqual(devAscent[0].subitems[1].subitems[0].extract_sha256,"a".repeat(64))
+assert.strictEqual(context.normalise(ascent,"en","update").length,1)

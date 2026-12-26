@@ -4,6 +4,7 @@
  */
 
 #include "imagewriter.h"
+#include "ascentprotocol.h"
 #include "appupdater.h"
 #include "diskformatter.h"
 #include "certificatevalidator.h"
@@ -722,6 +723,32 @@ void ImageWriter::startWrite()
 
     if (!readyToWrite() || isWriting())
         return;
+    if (Ascent::isAir(_src)) {
+        onError(tr("Air firmware cannot be written to a disk. Open the .img under Local Images for USB flashing."));
+        return;
+    }
+    const bool vrx = Ascent::isVrx(_src);
+    if (vrx) {
+        const bool catalogImage = _src.scheme() == "https" && _extrLen == Ascent::CardBytes &&
+            QRegularExpression("^[0-9a-f]{64}$").match(QString::fromLatin1(_expectedHash)).hasMatch();
+        if ((!_src.isLocalFile() && !catalogImage) || _dst.startsWith("nxpusb:") || _dst.contains("rockusb") ||
+            _systemSizeBytes || _configSizeBytes || _recordingsSizeBytes ||
+            (_devLen && _devLen < Ascent::CardBytes)) {
+            onError(tr("Select a valid Ascent VRX Pro image and a microSD card of at least 4 GB."));
+            return;
+        }
+        const std::atomic_bool cancelled(false);
+        PartitionImageReader input(_src,cancelled);
+        QByteArray header(17408,0);
+        std::size_t n = 0;
+        if (!input.open(isCompressedDiskImage(_src),Ascent::CardBytes,Ascent::CardBytes) ||
+            input.readSequential(reinterpret_cast<quint8 *>(header.data()),header.size(),n) != FileError::Success ||
+            n != std::size_t(header.size()) || !Ascent::validCardHeader(header)) {
+            onError(tr("Invalid Ascent VRX Pro partition table. No data was written."));
+            return;
+        }
+        _extrLen = Ascent::CardBytes;
+    }
     const bool resize = _systemSizeBytes || _configSizeBytes;
     if (resize && (_dst.contains(QStringLiteral("rockusb")) || _dst.startsWith(QStringLiteral("nxpusb:")) ||
                    _src.toString() == QStringLiteral("internal://format") || isOhdFile(_src))) {
@@ -730,7 +757,7 @@ void ImageWriter::startWrite()
     }
 
     // Reject invalid local image layouts before any target preparation/erase.
-    if (!resize && _src.isLocalFile() && QFileInfo(_src.toLocalFile()).suffix().compare("img", Qt::CaseInsensitive) == 0 &&
+    if (!vrx && !resize && _src.isLocalFile() && QFileInfo(_src.toLocalFile()).suffix().compare("img", Qt::CaseInsensitive) == 0 &&
         !_dst.startsWith(QStringLiteral("rockusb:")) && !_dst.startsWith(QStringLiteral("nxpusb:"))) {
         const std::atomic_bool cancelled(false);
         const auto plan = createPartitionPlan(_src, _src, _dst, _devLen, _extrLen,
@@ -874,6 +901,7 @@ void ImageWriter::startWrite()
     connect(_thread, &DownloadThread::fatMountUnavailable, this, [this](const QString &msg) {
         emit fatMountUnavailable(msg);
     });
+    if (vrx) _thread->preserveAscentVrx();
     _thread->setVerifyEnabled(_verifyEnabled);
     _thread->setRecordingsSizeBytes(_recordingsSizeBytes);
     _thread->setUserAgent(QString("Mozilla/5.0 rpi-imager/%1").arg(constantVersion()).toUtf8());

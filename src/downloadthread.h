@@ -98,6 +98,7 @@ public:
      * Enable/disable verification
      */
     void setVerifyEnabled(bool verify);
+    void preserveAscentVrx() { _preserveVrx = true; _verifyEnabled = true; }
 
     /*
      * Enable disk cache
@@ -176,6 +177,7 @@ protected:
     // Count the exact uncompressed image bytes accepted from the source. Physical
     // writes may include sector padding and are not a reliable image boundary.
     std::uint64_t _imageBytesReceived;
+    bool _preserveVrx = false;
     quint64 _recordingsSizeBytes = 0;
     std::uint64_t _lastFailureOffset;
     qint64 _sectorsStart;

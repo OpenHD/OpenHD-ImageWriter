@@ -6,7 +6,7 @@ pkgdesc='Graphical utility to write OpenHD disk images and format SD cards'
 arch=('x86_64' 'aarch64')
 url='https://github.com/OpenHD/OpenHD-ImageWriter'
 license=('Apache-2.0')
-depends=('qt5-base' 'qt5-declarative' 'qt5-svg' 'qt5-quickcontrols'
+depends=('qt5-serialport' 'qt5-base' 'qt5-declarative' 'qt5-svg' 'qt5-quickcontrols'
          'qt5-quickcontrols2' 'qt5-graphicaleffects' 'curl' 'libarchive'
          'openssl' 'zlib' 'xz' 'dosfstools' 'util-linux')
 makedepends=('cmake' 'ninja' 'git' 'qt5-tools' 'go')

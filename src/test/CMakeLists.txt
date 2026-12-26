@@ -102,3 +102,8 @@ if(NODE_EXECUTABLE)
     add_test(NAME openhd_fleetcontrol_catalog
         COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/fleetcontrol_catalog_test.js")
 endif()
+
+add_executable(ascent_tests ascent_test.cpp ../ascentprotocol.cpp)
+target_include_directories(ascent_tests PRIVATE ..)
+target_link_libraries(ascent_tests PRIVATE Qt5::Core)
+add_test(NAME ascent_firmware COMMAND ascent_tests)

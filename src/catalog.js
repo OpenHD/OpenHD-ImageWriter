@@ -42,6 +42,19 @@ function _contains(value, words) {
     return false
 }
 
+// Igor also accepts categories before it has a device slug. Use the actual
+// file type here so X21 radio profiles still appear under the Ascent VRX.
+function _ascent(entry) {
+    var file = String(entry.url || "").split(/[?#]/)[0].split("/").pop()
+    var air = /^Ascent_H_Sky_18_21_10\.img$/i.test(file)
+    if (!air && !/^OpenHD-Ascent-VRX-Pro-.*\.img(\.xz)?$/i.test(file))
+        return null
+    return { manufacturer: "caddx", manufacturerName: "Caddx Ascent", manufacturerOrder: 15,
+             board: air ? "ascent-lite-plus-472" : "ascent-vrx-pro",
+             boardName: air ? "Lite+ 472 · USB" : "VRX Pro · microSD", boardOrder: air ? 20 : 10,
+             icon: "icons/manufacturers/more-mono.svg" }
+}
+
 function _hardware(entry) {
     var value = _text(entry)
 
@@ -344,7 +357,7 @@ function _normaliseFlat(list, devices, makers) {
         if (!image.url)
             continue
 
-        var hardware = _stated(image, devices, makers) || _hardware(image)
+        var hardware = _ascent(image) || _stated(image, devices, makers) || _hardware(image)
         var channel = _channel(image)
         var duplicateKey = String(image.url).toLowerCase()
         if (seen[duplicateKey])
@@ -456,7 +469,13 @@ function normalise(document, localeName, kind) {
     var wanted = String(kind || "image").toLowerCase()
     var images = []
     _collectImages(list, "", images)
-    images = images.filter(function(image) { return _isKind(image, wanted) })
+    images = images.filter(function(image) {
+        // Only the flash page has the Ascent USB handler. Keep this firmware
+        // out of the generic OpenHD update and disk writers.
+        if (_ascent(image))
+            return wanted === "flash"
+        return _isKind(image, wanted === "flash" ? "image" : wanted)
+    })
     return _normaliseFlat(images, _devicePositions(document), _makers(document))
 }
 

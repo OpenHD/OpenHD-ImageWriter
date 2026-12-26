@@ -7,6 +7,7 @@
         <file>offlinemaps/MapboxLogo.png</file>
         <file>main.qml</file>
         <file>flash.qml</file>
+        <file>AscentAirDialog.qml</file>
         <file>update.qml</file>
         <file>catalog.js</file>
         <file>configure.qml</file>

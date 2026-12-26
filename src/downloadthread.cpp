@@ -12,6 +12,7 @@
 #endif
 #include "openhdimagecustomizer.h"
 #include "openhdprovisioning.h"
+#include "ascentprotocol.h"
 #include "diskformatter.h"
 #include <QtEndian>
 #include "dependencies/mountutils/src/mountutils.hpp"
@@ -897,11 +898,17 @@ void DownloadThread::_writeComplete()
     {
         quint64 targetSize = 0;
         QString storageError;
-        emit preparationStatusUpdate(tr("Preparing and verifying recording storage..."));
+        if (_preserveVrx && imageSize != Ascent::CardBytes) {
+            DownloadThread::_onDownloadError(tr("Incomplete Ascent VRX Pro image."));
+            _closeFiles();
+            return;
+        }
+        if (!_preserveVrx)
+            emit preparationStatusUpdate(tr("Preparing and verifying recording storage..."));
         if (_cancelled || _file->size(targetSize) != FileError::Success ||
-            !DiskFormatter::prepareOpenHDStorage(_firstBlock, _firstBlockSize,
+            (!_preserveVrx && !DiskFormatter::prepareOpenHDStorage(_firstBlock, _firstBlockSize,
                                                  *_file, imageSize, targetSize, &storageError,
-                                                 nullptr, false, _recordingsSizeBytes))
+                                                 nullptr, false, _recordingsSizeBytes)))
         {
             if (!_cancelled)
             {
@@ -1008,7 +1015,7 @@ void DownloadThread::_writeComplete()
 #endif
 
     QSettings settings_;
-    const bool useSettings = settings_.value("useSettings").toBool();
+    const bool useSettings = !_preserveVrx && settings_.value("useSettings").toBool();
 
     if (useSettings)
     {
@@ -1097,7 +1104,7 @@ bool DownloadThread::_verify()
 
 void DownloadThread::setVerifyEnabled(bool verify)
 {
-    _verifyEnabled = verify;
+    _verifyEnabled = _preserveVrx || verify;
 }
 
 bool DownloadThread::isImage()

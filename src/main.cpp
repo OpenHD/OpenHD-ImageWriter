@@ -13,6 +13,7 @@
 #include <QDebug>
 #include <QTextStream>
 #include "imagewriter.h"
+#include "ascentwriter.h"
 #include "drivelistmodel.h"
 #include "networkaccessmanagerfactory.h"
 #include "cli.h"
@@ -137,6 +138,7 @@ int main(int argc, char *argv[])
     app.setApplicationName("Image writer");
     app.setWindowIcon(QIcon(":/icons/openhdimagewriter.ico"));
     ImageWriter imageWriter;
+    AscentWriter ascentWriter;
     OfflineMapBuilder offlineMapBuilder;
     VectorMapCatalog vectorMapCatalog;
     NetworkAccessManagerFactory namf;
@@ -288,8 +290,9 @@ int main(int argc, char *argv[])
     imageWriter.setEngine(&engine);
     engine.setNetworkAccessManagerFactory(&namf);
     engine.rootContext()->setContextProperty("imageWriter", &imageWriter);
+    engine.rootContext()->setContextProperty("ascentWriter", &ascentWriter);
     AppUpdater appUpdater;
-    appUpdater.setBusy([&imageWriter]() { return imageWriter.isBusy(); });
+    appUpdater.setBusy([&imageWriter, &ascentWriter]() { return imageWriter.isBusy() || ascentWriter.busy(); });
     engine.rootContext()->setContextProperty("appUpdater", &appUpdater);
     engine.rootContext()->setContextProperty("_offlineMapBuilder", &offlineMapBuilder);
     engine.rootContext()->setContextProperty("_vectorMapCatalog", &vectorMapCatalog);

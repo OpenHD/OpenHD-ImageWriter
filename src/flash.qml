@@ -82,7 +82,9 @@ Rectangle {
     readonly property bool selectedImageUsesOrqaBootloader: selectedImageIdentity.indexOf("orqa") >= 0 ||
                                                             selectedImageIdentity.indexOf("nxp") >= 0 ||
                                                             selectedImageIdentity.indexOf("imx8") >= 0
-    readonly property bool operationInProgress: progressBar.visible || recordingCardPopup.visible
+    readonly property bool isAscentVrx: selectedImagePlatform === "ascent-vrx-pro"
+    readonly property bool operationInProgress: progressBar.visible || recordingCardPopup.visible || airDialog.visible
+    AscentAirDialog { id: airDialog }
 
     Connections {
         target: imageWriter
@@ -1373,7 +1375,7 @@ Rectangle {
 
                                                 text:
                                                     utilityContainer.entry
-                                                    ? utilityContainer.entry.description
+                                                    ? (index === 0 ? qsTr("Disk images, Ascent VRX Pro SD or Lite+ USB firmware") : utilityContainer.entry.description)
                                                     : ""
 
                                                 color: "#9aafbc"
@@ -1452,7 +1454,7 @@ Rectangle {
         deviceModel: driveListModel
         showOrqaBootloader: selectedImageUsesOrqaBootloader
         title: qsTr("Choose a target device")
-        subtitle: selectedImageRequiresRockchip
+        subtitle: isAscentVrx ? qsTr("Choose the microSD card for the Ascent VRX Pro. Its contents will be erased.") : selectedImageRequiresRockchip
                   ? qsTr("Connect the OpenHD X21 by USB in MaskROM or Loader mode, then select it below.")
                   : qsTr("Select the SD card, USB drive, or supported OpenHD device to overwrite.")
         onDeviceSelected: {
@@ -1494,7 +1496,7 @@ Rectangle {
         enabled: visible
         z: 2
         title: qsTr("Review image write")
-        subtitle: usesRv1106Defaults
+        subtitle: isAscentVrx ? qsTr("Ascent VRX Pro • Write and verify the complete SD image. All data on this card will be erased.") : usesRv1106Defaults
                   ? qsTr("Luckfox Air image. Review cameras, recording and networking before flashing.")
                   : qsTr("Check your selection and configure the write options before continuing.")
         sourceName: osbutton.text
@@ -1503,12 +1505,12 @@ Rectangle {
         targetDetail: imageWriter.dst() + (selectedTargetSize > 0
                       ? "  \u2022  " + formatReviewSize(selectedTargetSize) : "")
         confirmText: qsTr("Erase target and write")
-        fleetControlSignedIn: window.fleetControlSignedIn && !usesRv1106Defaults
+        fleetControlSignedIn: window.fleetControlSignedIn && !usesRv1106Defaults && !isAscentVrx
         profileName: fleetControlSignedIn ? fleetControlProfileName : ""
         profileDetail: fleetControlSignedIn ? fleetControlProfileDetail : ""
         profileIcon: fleetControlSignedIn ? fleetControlProfileIcon : ""
-        configurationAvailable: true
-        configurationRequired: !usesRv1106Defaults
+        configurationAvailable: !isAscentVrx
+        configurationRequired: !usesRv1106Defaults && !isAscentVrx
         configurationComplete: (fleetControlSignedIn && fleetControlProfileName.length > 0 && useProfileSettings) || optionsPage.configurationApplied
         onCreateProfileRequested: if (mainWindow) mainWindow.createFleetProfileFromFlash()
         onProfileSelected: function(profile) {
@@ -1541,7 +1543,7 @@ Rectangle {
             selectingTarget = true
             imageWriter.startDriveListPolling()
         }
-        offlineMapsAvailable: !usesRv1106Defaults && configurationComplete && imageWriter.getValue("bootType") === "Ground"
+        offlineMapsAvailable: !isAscentVrx && !usesRv1106Defaults && configurationComplete && imageWriter.getValue("bootType") === "Ground"
         offlineMapStatus: mainWindow && mainWindow.localOfflineMapPath
             ? qsTr("Map included with this Ground image: %1").arg(mainWindow.localOfflineMapPath.split(/[\\/]/).pop())
             : window.offlineMapStatus
@@ -1550,6 +1552,10 @@ Rectangle {
         }
         onConfigureRequested: optionsPage.openPage()
         onConfirmed: {
+            if (isAscentVrx) {
+                acceptPartitionReview(0, 0, 0, false, false)
+                return
+            }
             if (imageWriter.getBoolSetting("offlineMapsPending")) {
                 offlineMapStatus = qsTr("Wait for the offline map to finish downloading before flashing.")
                 return
@@ -1634,7 +1640,7 @@ Rectangle {
 
     function startWriteNow() {
         var selectedCraft = null
-        if (!usesRv1106Defaults && fleetControlSignedIn && useProfileSettings && fleetControlProfileName.length > 0) {
+        if (!isAscentVrx && !usesRv1106Defaults && fleetControlSignedIn && useProfileSettings && fleetControlProfileName.length > 0) {
             var activeProfiles = FleetProfilesHelper.loadProfiles(imageWriter)
             for (var aIdx = 0; aIdx < activeProfiles.length; ++aIdx) {
                 if (activeProfiles[aIdx].craftId === imageWriter.getValue("fleetcontrol_craft_id")) {
@@ -1644,7 +1650,7 @@ Rectangle {
             }
         }
         var hasActiveProfile = selectedCraft !== null
-        if (!usesRv1106Defaults && !optionsPage.configurationApplied && !hasActiveProfile) {
+        if (!isAscentVrx && !usesRv1106Defaults && !optionsPage.configurationApplied && !hasActiveProfile) {
             reviewingOperation = true
             return
         }
@@ -1669,9 +1675,9 @@ Rectangle {
         writebutton.enabled = false
         cancelwritebutton.enabled = true
         cancelWriteVisible = true
-        var skipVerify = imageWriter.getBoolSetting("alwaysSkipVerify")
+        var skipVerify = !isAscentVrx && imageWriter.getBoolSetting("alwaysSkipVerify")
         cancelverifybutton.enabled = !skipVerify
-        skipVerifyVisible = true
+        skipVerifyVisible = !isAscentVrx
         isVerifying = false
         resetDownloadTracking()
         progressText.text = qsTr("Preparing to write...")
@@ -2520,7 +2526,7 @@ Rectangle {
         isVerifying = true
         if (cancelWriteVisible) {
             cancelWriteVisible = false
-            skipVerifyVisible = true
+            skipVerifyVisible = !isAscentVrx
         }
 
         if (progressBar.value !== newPos) {
@@ -2730,10 +2736,16 @@ Rectangle {
         }
         resetOpenHdSettingsForNewImage()
         optionsPage.resetPage()
+        if (ascentWriter.isAir(normalized)) {
+            imageWriter.setSrc("")
+            selectedImagePlatform = ""
+            airDialog.inspect(normalized)
+            return
+        }
         imageWriter.setSrc(normalized)
         osbutton.text = imageWriter.srcFileName()
         var localName = String(osbutton.text).toLowerCase()
-        selectedImagePlatform = (localName === "firmware.zip" || localName.indexOf("x21") >= 0)
+        selectedImagePlatform = ascentWriter.isVrx(normalized) ? "ascent-vrx-pro" : (localName === "firmware.zip" || localName.indexOf("x21") >= 0)
                                 ? "x21" : ""
 
         selectingImage = false
@@ -2788,7 +2800,7 @@ Rectangle {
     }
 
     function oslistFromJson(o) {
-        var oslist = Catalog.normalise(o, Qt.locale().name)
+        var oslist = Catalog.normalise(o, Qt.locale().name, "flash")
         if (oslist === null) {
             onError(qsTr("Error parsing image catalog"))
             return false
@@ -3028,6 +3040,14 @@ Rectangle {
             resetOpenHdSettingsForNewImage()
             optionsPage.resetPage()
             selectedImagePlatform = String(typeof(d.platform) !== "undefined" ? d.platform : "").toLowerCase()
+            if (ascentWriter.isAir(d.url)) {
+                imageWriter.setSrc("")
+                selectedImagePlatform = ""
+                airDialog.inspect(d.url, d.extract_sha256)
+                return
+            }
+            if (ascentWriter.isVrx(d.url))
+                selectedImagePlatform = "ascent-vrx-pro"
             imageWriter.setSrc(d.url, d.image_download_size, d.extract_size, typeof(d.extract_sha256) != "undefined" ? d.extract_sha256 : "", typeof(d.contains_multiple_files) != "undefined" ? d.contains_multiple_files : false, imageCatalog.categorySelected, d.name, typeof(d.init_format) != "undefined" ? d.init_format : "")
             osbutton.text = d.name
 
@@ -3049,6 +3069,10 @@ Rectangle {
             return
         }
 
+        if (isAscentVrx && /^(rockusb|nxpusb):/.test(String(d.device))) {
+            onError(qsTr("Choose a microSD card in a card reader for the Ascent VRX Pro."))
+            return
+        }
         if (selectedImageRequiresRockchip && String(d.device).indexOf("rockusb:") !== 0) {
             onError(qsTr("X21 firmware.zip packages must be flashed directly to an OpenHD X21 connected by USB in MaskROM or Loader mode."))
             return

@@ -98,7 +98,9 @@ set(SOURCES "offlinemaps/offlinemapbuilder.cpp" "main.cpp" "fatimagewriter.cpp" 
     "drivelistitem.cpp" "drivelistmodel.cpp" "drivelistmodelpollthread.cpp" "rockchipdevice.cpp" "rockchipfirmwarelayout.cpp" "rockchipflashthread.cpp" "nxpflashthread.cpp" "downloadthread.cpp" "downloadextractthread.cpp"
      "driveformatthread.cpp" "localfileextractthread.cpp" "powersaveblocker.cpp" "updateuploadthread.cpp" "qml.qrc" "dependencies/sha256crypt/sha256crypt.c" "cli.cpp")
 
-find_package(Qt5 REQUIRED COMPONENTS Core Quick LinguistTools Svg Sql Network OPTIONAL_COMPONENTS Widgets)
+find_package(Qt5 REQUIRED COMPONENTS Core Quick LinguistTools Svg Sql Network SerialPort OPTIONAL_COMPONENTS Widgets)
+list(APPEND SOURCES ascentwriter.cpp ascentwriter.h ascentprotocol.cpp ascentprotocol.h)
+list(APPEND EXTRALIBS Qt5::SerialPort)
 list(APPEND SOURCES offlinemaps/vectormapcatalog.cpp offlinemaps/vectormapcatalog.h)
 if (Qt5Widgets_FOUND)
     set(EXTRALIBS ${EXTRALIBS} Qt5::Widgets)
@@ -612,4 +614,10 @@ if(BUILD_TESTING)
         add_test(NAME openhd_initial_settings_profiles
             COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test/fleet_profiles_test.js")
     endif()
+endif()
+
+if(BUILD_TESTING)
+    add_executable(ascent_tests test/ascent_test.cpp ascentprotocol.cpp)
+    target_link_libraries(ascent_tests PRIVATE Qt5::Core)
+    add_test(NAME ascent_firmware COMMAND ascent_tests)
 endif()

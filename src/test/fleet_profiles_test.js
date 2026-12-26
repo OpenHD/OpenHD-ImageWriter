@@ -91,7 +91,7 @@ function tryWrite(fixedDefaults, configured=false, ethernet=false) {
   const saved={bootType:'Ground',camera:configured?'MIS5001':'USB',camera2:'USB',disableEthernetLink:!ethernet,
     initialParameterDefaults:'{"version":1,"components":{"100":{"AIR_RECORDING_E":2}}}'};
   let started=false;
-  const ui={usesRv1106Defaults:fixedDefaults,fleetControlSignedIn:true,useProfileSettings:true,
+  const ui={isAscentVrx:false,usesRv1106Defaults:fixedDefaults,fleetControlSignedIn:true,useProfileSettings:true,
     fleetControlProfileName:fixedDefaults?'old-ground-profile':'',optionsPage:{configurationApplied:configured},
     FleetProfilesHelper:{loadProfiles:()=>{throw Error('RV1106 must not load a saved profile');}},
     imageWriter:{setSetting:(key,value)=>saved[key]=value,getBoolSetting:()=>false,

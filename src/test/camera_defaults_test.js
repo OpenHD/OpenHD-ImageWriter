@@ -179,7 +179,7 @@ const flashSource = fs.readFileSync(path.join(__dirname, '../flash.qml'), 'utf8'
 for (const luckfox of [true, false]) {
     let opened = 0;
     const context = {
-        selectedImageRequiresRockchip: false, usesRv1106Defaults: luckfox,
+        isAscentVrx: false, selectedImageRequiresRockchip: false, usesRv1106Defaults: luckfox,
         FleetProfilesHelper: {isRv1106Device: () => luckfox},
         imageWriter: {stopDriveListPolling() {}, setDst() {}, readyToWrite: () => true},
         writebutton: {}, dstbutton: {},
@@ -202,3 +202,22 @@ for (const luckfox of [true, false]) {
     }
 }
 console.log('Luckfox full settings entry and return to review passed');
+
+// A local Lite+ update must never enter drive selection, even with a previous disk selected.
+for (const air of [true, false]) {
+    const file = air ? 'file:///Ascent_H_Sky_18_21_10.img' : 'file:///OpenHD-Ascent-VRX-Pro-test.img.xz';
+    let diskSource, usbSource, polling = false;
+    const context = {
+        resetOpenHdSettingsForNewImage() {}, optionsPage: { resetPage() {} }, osbutton: {},
+        ascentWriter: {isAir: () => air, isVrx: () => !air},
+        airDialog: {inspect(url) {usbSource = url;}},
+        imageWriter: {setSrc(url) {diskSource = url;}, srcFileName: () => file,
+            startDriveListPolling() {polling = true;}, readyToWrite: () => false}
+    };
+    vm.runInNewContext(method(flashSource, 'onFileSelected'), context);
+    context.onFileSelected(file);
+    assert.strictEqual(diskSource, air ? '' : file);
+    assert.strictEqual(usbSource, air ? file : undefined);
+    assert.strictEqual(polling, !air);
+    assert.strictEqual(context.selectedImagePlatform, air ? '' : 'ascent-vrx-pro');
+}
