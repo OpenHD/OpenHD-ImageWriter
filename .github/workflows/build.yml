@@ -181,7 +181,7 @@ jobs:
           ref: 5e3ea3e96e1363aad8df4212a1bd858577966638
           path: igor
           sparse-checkout: ci
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           path: built
       - name: Publish
@@ -223,7 +223,7 @@ jobs:
           ref: 5e3ea3e96e1363aad8df4212a1bd858577966638
           path: igor
           sparse-checkout: ci
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: OpenHDImageWriter-macOS-arm64
           path: built
