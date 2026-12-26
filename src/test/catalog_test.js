@@ -176,3 +176,25 @@ assert.strictEqual(devAscent[0].subitems[0].platform,"ascent-vrx-pro")
 assert.strictEqual(devAscent[0].subitems[1].platform,"ascent-lite-plus-472")
 assert.strictEqual(devAscent[0].subitems[1].subitems[0].extract_sha256,"a".repeat(64))
 assert.strictEqual(context.normalise(ascent,"en","update").length,1)
+
+// A FleetControl session gets the stable Igor catalog and a separate public
+// nightly list. That list uses categories without device, kind or channel.
+const origin = "https://igor.openhdfpv.org"
+const nightly = file => ({url:origin+"/download/image/filename/"+file,
+    extract_sha256:"b".repeat(64),extract_size:17085345})
+const sky = nightly("Ascent_H_Sky_18_21_10.img")
+const rx = {...nightly("OpenHD-Ascent-VRX-Pro-5.10.198-ArtLink-caddx.img.xz"),extract_size:3422552064}
+const publicList = {os_list:[
+    {name:"Ascent Lite+ 472",subitems:[sky]},
+    {name:"Ascent VRX Pro",subitems:[rx]},
+    {name:"Unrelated",subitems:[nightly("x21.img"), {...sky,extract_sha256:""},
+        {...sky,url:sky.url.replace(origin,"https://other.invalid")}, {...rx,extract_size:42}]}
+]}
+const imported = context.ascentNightlies(publicList,origin)
+assert.strictEqual(imported.length,2)
+assert.strictEqual(imported[0].kind,"update")
+assert.strictEqual(imported[1].kind,"image")
+assert.strictEqual(imported[1].channel,"development")
+assert.strictEqual(context.normalise(imported,"en","flash")[0].subitems.length,2)
+assert.strictEqual(context.normalise(imported,"en","update").length,0)
+assert.strictEqual(context.ascentNightlies({},origin).length,0)

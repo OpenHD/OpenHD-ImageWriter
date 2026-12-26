@@ -147,6 +147,12 @@ Item {
     function platformDefinitions() {
         return [
             {
+                key: "caddx",
+                name: qsTr("Caddx Ascent"),
+                description: qsTr("VRX Pro SD and Lite+ USB"),
+                icon: "icons/manufacturers/more-mono.svg"
+            },
+            {
                 key: "openhd",
                 name: qsTr("OpenHD Hardware"),
                 description: qsTr("X20 and X21"),
@@ -188,6 +194,7 @@ Item {
     function buildPlatformCards(tab, count, model, allowDevelopment) {
         var definitions = platformDefinitions()
         var buckets = {
+            "caddx": [],
             "openhd": [],
             "raspberry-pi": [],
             "luckfox": [],
@@ -226,6 +233,8 @@ Item {
         for (var definitionIndex = 0; definitionIndex < definitions.length; ++definitionIndex) {
             var definition = definitions[definitionIndex]
             var children = buckets[definition.key]
+            if (definition.key === "caddx" && !children.length)
+                continue
             cards.push({
                 name: definition.name,
                 description: children.length > 0

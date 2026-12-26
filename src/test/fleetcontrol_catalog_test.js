@@ -19,8 +19,8 @@ context.Catalog = { normalise: context.normalise, flattenSubitems: context.flatt
 
 // Exercise the importer used by the QML page, including its model insertion.
 const flash = fs.readFileSync(require.resolve("../flash.qml"), "utf8")
-for (const name of ["githubArtifactKey", "isFlashableGithubArtifact", "populateGithubDevImages"]) {
-    const match = flash.match(new RegExp("        function " + name + "\\([^]*?(?=\\n        function )"))
+for (const name of ["githubArtifactKey", "isFlashableGithubArtifact", "populateGithubDevImages", "refreshAscentNightlies"]) {
+    const match = flash.match(new RegExp("        function " + name + "\\([^]*?\\n        }"))
     assert.ok(match, "Missing QML function: " + name)
     vm.runInContext(match[0], context)
 }
@@ -122,3 +122,30 @@ for (const [maker, artifact] of [["x86", pc], ["raspberry-pi", pi]]) {
     assert.deepStrictEqual(images.map(x => x.url), [artifact.archive_download_url])
 }
 console.log("Signed URL hardware grouping passed")
+
+context.Catalog.ascentNightlies = context.ascentNightlies
+context.osmodel.get = function(i) { return this.entries[i] }
+context.osmodel.remove = function(i) { this.entries.splice(i, 1) }
+context.imageWriter = {customRepo: () => false, igorUrl: () => "https://igor.openhdfpv.org"}
+context.fleetControlSignedIn = true
+context.igorTester = ""
+context.ascentRequest = 0
+let reply
+context.httpRequest = (url, callback) => {
+    assert.strictEqual(url, "https://igor.openhdfpv.org/image_lists/nightly")
+    reply = callback
+}
+const originalCount = context.osmodel.count
+const result = {responseText: JSON.stringify({os_list:[{subitems:[{
+    url:"https://igor.openhdfpv.org/download/image/filename/Ascent_H_Sky_18_21_10.img",
+    extract_sha256:"f".repeat(64),extract_size:17085345
+}]}]})}
+context.refreshAscentNightlies()
+reply(result)
+assert.strictEqual(context.osmodel.count, originalCount + 1)
+assert.strictEqual(context.osmodel.entries[originalCount - 2].manufacturer, "caddx")
+context.refreshAscentNightlies()
+context.fleetControlSignedIn = false
+context.refreshAscentNightlies()
+reply(result)
+assert.strictEqual(context.osmodel.count, originalCount)

@@ -604,6 +604,34 @@ Rectangle {
                 githubDevError = qsTr("No current snapshot image artifacts were found.")
         }
 
+        property int ascentRequest: 0
+        property bool ascentAvailable: false
+        function refreshAscentNightlies() {
+            var id = ++ascentRequest
+            ascentAvailable = false
+            for (var i = osmodel.count-3; i >= 0; --i) {
+                if (osmodel.get(i).catalog_source === "ascent-nightly")
+                    osmodel.remove(i)
+            }
+            if (!fleetControlSignedIn || igorTester.length || imageWriter.customRepo())
+                return
+            var origin = imageWriter.igorUrl()
+            httpRequest(origin + "/image_lists/nightly", function(x) {
+                if (id !== ascentRequest || !fleetControlSignedIn || igorTester.length)
+                    return
+                var items
+                try { items = Catalog.ascentNightlies(JSON.parse(x.responseText), origin) }
+                catch (e) { console.warn("Invalid Igor nightly list"); return }
+                if (!items.length) return
+                var groups = Catalog.flattenSubitems(Catalog.normalise(items, Qt.locale().name, "flash"))
+                for (var j = 0; j < groups.length; ++j) {
+                    groups[j].catalog_source = "ascent-nightly"
+                    osmodel.insert(osmodel.count-2, groups[j])
+                }
+                ascentAvailable = groups.length > 0
+            }, function() { console.warn("Igor nightly list unavailable") })
+        }
+
         function refreshGithubDevImages() {
             if (!fleetControlSignedIn)
                 return
@@ -645,6 +673,8 @@ Rectangle {
         }
 
         onFleetControlSignedInChanged: {
+            if (catalogRequest > 0 && !officialCatalogLoading)
+                refreshAscentNightlies()
             if (!fleetControlSignedIn) {
                 if (!developerAccess && activeTab === 1)
                     activeTab = 0
@@ -1438,7 +1468,7 @@ Rectangle {
                 includeDevelopment: imageSelectionPage.developerAccess
                 catalogLoading: imageSelectionPage.officialCatalogLoading
                 developerLoading: imageSelectionPage.githubDevLoading
-                developerError: imageSelectionPage.githubDevError
+                developerError: imageSelectionPage.ascentAvailable && imageSelectionPage.githubDevImageCount === 0 ? "" : imageSelectionPage.githubDevError
                 developerApi: imageSelectionPage.githubArtifactsApi
 
                 onItemSelected: selectOSitem(item)
@@ -2870,6 +2900,7 @@ Rectangle {
             var o = JSON.parse(x.responseText)
             if (!takeTester(o, token))
                 return
+            imageSelectionPage.refreshAscentNightlies()
             var oslist = oslistFromJson(o)
             if (oslist === false)
                 return

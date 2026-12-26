@@ -55,6 +55,34 @@ function _ascent(entry) {
              icon: "icons/manufacturers/more-mono.svg" }
 }
 
+// FleetControl sign-in and an Igor invitation are independent. The public
+// nightly list has no channel or kind. Only import known Ascent files.
+function ascentNightlies(document, origin) {
+    var entries = []
+    if (!document || !_isArray(document.os_list))
+        return entries
+    _collectImages(document.os_list, "", entries)
+    var result = []
+    var prefix = origin + "/download/image/filename/"
+    for (var i = 0; i < entries.length; ++i) {
+        var item = entries[i]
+        var url = String(item.url || "")
+        var hw = _ascent(item)
+        if (!hw || url.indexOf(prefix) !== 0 ||
+                !/^[a-zA-Z0-9._-]+$/.test(url.substring(prefix.length)) ||
+                !/^[a-f0-9]{64}$/.test(String(item.extract_sha256 || "")))
+            continue
+        var air = hw.board === "ascent-lite-plus-472"
+        if (air ? !(item.extract_size > 128 && item.extract_size <= 56*1024*1024)
+                : Number(item.extract_size) !== 3422552064)
+            continue
+        item.channel = "development"
+        item.kind = air ? "update" : "image"
+        result.push(item)
+    }
+    return result
+}
+
 function _hardware(entry) {
     var value = _text(entry)
 
