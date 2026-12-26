@@ -202,7 +202,16 @@ void install(Link &link, const Unit &confirmed, const QByteArray &image, Progres
     report(99,QStringLiteral("Waiting for the Lite+ to restart…"));
     link.reconnect(120000);
     const auto after = probe(link);
-    if (!same(after,before) || (after.firmware != before.firmware && after.firmware != "Ascent_H_Sky_18_21_10") ||
+    // Stock 18.21.17 and fpvOS 18.21.10 report different Lite+ revisions.
+    // Allow this transition only after installation on the same serialized unit.
+    auto expected = before;
+    if (before.hardware == "FPV-Ascent-Sky-472-V1.3-1.1" &&
+        before.name == "Ascent_lite_plus" && !before.serial.isEmpty() &&
+        before.mode == "OK" && before.firmware == "Ascent_H_Sky_18_21_17" &&
+        after.firmware == "Ascent_H_Sky_18_21_10" && after.mode == "normal mode" &&
+        after.hardware == "FPV-Ascent-Sky-472-V1.2-1.1")
+        expected.hardware = after.hardware;
+    if (!same(after,expected) || (after.firmware != before.firmware && after.firmware != "Ascent_H_Sky_18_21_10") ||
         after.mode == "OK")
         throw QStringLiteral("Could not verify the fpvOS restart. Check the unit before another update.");
     report(100,QStringLiteral("Firmware installed. The Lite+ restarted in fpvOS."));

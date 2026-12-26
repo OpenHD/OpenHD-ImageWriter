@@ -33,6 +33,7 @@ static bool rejects(const std::function<void()> &op) {
 struct Fake : Link {
     QByteArray data, uploaded;
     int boots=0, ends=0, starts=0, polls=0;
+    bool revisionChange=false, changedSerial=false;
     bool lostEnd=false, badControl=false, badAck=false, wrongClean=false, wrongFinal=false, failInstall=false;
     void pause(int) override {}
     void reconnect(int) override { ++boots; }
@@ -42,8 +43,10 @@ struct Fake : Link {
             put(b,0,lostEnd ? 0 : 65536);
             auto add=[&](int i,QByteArray s) { b.replace(i,s.size(),s); };
             add(36,boots==1 ? "Ascent" : "Ascent_lite_plus");
-            add(104,"Ascent_H_Sky_18_21_17");
-            add(200, boots==1 ? (wrongClean ? "VRX" : "FPV-Edu-Sky-V0.0-0.0") : "FPV-Ascent-Sky-472-V1.3-1.1");
+            const bool updated = boots==2 && revisionChange;
+            add(104,updated ? "Ascent_H_Sky_18_21_10" : "Ascent_H_Sky_18_21_17");
+            add(168,updated && changedSerial ? "OTHER" : "TEST");
+            add(200, updated ? "FPV-Ascent-Sky-472-V1.2-1.1" : boots==1 ? (wrongClean ? "VRX" : "FPV-Edu-Sky-V0.0-0.0") : "FPV-Ascent-Sky-472-V1.3-1.1");
             add(236,boots==2 && !wrongFinal ? "normal mode" : "OK");
             return b;
         }
@@ -101,6 +104,9 @@ int main(int argc,char **argv) {
     Fake fake;
     fake.data=sample();
     fake.run();
+    Fake lite; lite.data=sample(); lite.revisionChange=true; lite.run();
+    Fake other; other.data=sample(); other.revisionChange=other.changedSerial=true;
+    CHECK(rejects([&]{other.run();}) && other.ends==1);
     Fake lost; lost.data=sample(); lost.lostEnd=true; lost.run();
     Fake rejected; rejected.data=sample(); rejected.badControl=true;
     CHECK(rejects([&]{rejected.run();}) && rejected.uploaded.isEmpty());

@@ -41,6 +41,7 @@ class UsbLink final : public Ascent::Link {
     QByteArray incoming;
     QString location;
     quint32 seq = 0;
+    bool afterReboot = false;
 
     static QList<QSerialPortInfo> ports() {
         QList<QSerialPortInfo> list;
@@ -86,6 +87,7 @@ public:
             const auto devices = ports();
             if (devices.isEmpty() || devices.first().systemLocation() != location) gone = true;
             if (gone && !devices.isEmpty() && open(devices.first())) {
+                afterReboot = true;
                 pause(500);
                 return;
             }
@@ -94,6 +96,17 @@ public:
         throw QStringLiteral("The USB port did not return after reboot.");
     }
     QByteArray request(quint32 cmd, const QByteArray &payload, int timeout) override {
+        // USB enumerates before the Lite+ updater starts reading requests.
+        // Retry only the read-only identity query, never a firmware command.
+        if (afterReboot) {
+            afterReboot = false;
+            if (cmd == 60 && payload.isEmpty()) {
+                for (int attempt = 0; attempt < 6; ++attempt) {
+                    try { return request(cmd, payload, 2000); }
+                    catch (const Ascent::Timeout &) {}
+                }
+            }
+        }
         const auto packet = Ascent::frame(cmd,++seq,payload);
         QElapsedTimer timer;
         timer.start();
