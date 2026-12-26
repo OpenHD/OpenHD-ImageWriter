@@ -4,6 +4,7 @@
  */
 
 #include "rockchipdevice.h"
+#include "storageerase.h"
 #include "rockchipimageverify.h"
 #include <QBuffer>
 #include <cstring>
@@ -60,8 +61,32 @@ static bool testImageReadback()
     return !verify(0);
 }
 
+static bool testStorageErase()
+{
+    using namespace StorageErase;
+    const QString rom = "1:23 MX865 SDPS: 0x1FC9 0x0146 0x0001\n";
+    if (nxpPort(rom) != "1:23" || !nxpPort(rom + rom).isEmpty() ||
+        !nxpPort("1:23 MX865 FB: 0x1FC9 0x0146 0x0001").isEmpty() ||
+        !nxpPort("1:23 MX865 SDPS: 0x1FC9 0x0147 0x0001").isEmpty()) return false;
+    RockchipDeviceDescriptor dev;
+    dev.vendorId = 0x2207;
+    dev.productId = 0x110c;
+    dev.location = "1";
+    dev.id = "rockusb://2207:110c/1";
+    dev.isMaskrom = true;
+    if (luckfoxTarget({dev}) != dev.id || !luckfoxTarget({dev,dev}).isEmpty() ||
+        !luckfoxTarget({}).isEmpty()) return false;
+    dev.productId = 0x110f;
+    if (!luckfoxTarget({dev}).isEmpty()) return false;
+    const auto script = orqaScript();
+    return script.count("mmc erase") == 3 && !script.contains("mmc dev 1") &&
+           script.indexOf("mmc reg read") < script.indexOf("mmc erase") &&
+           script.endsWith("mmc partconf 2 0 0 0\nFB: done\n");
+}
+
 int main(int argc, char **argv)
 {
+    if (!testStorageErase()) return 1;
     QCoreApplication application(argc, argv);
     if (application.arguments().contains(QStringLiteral("--nxp-detect"))) {
         QTextStream(stdout) << "NXP bootloader present: " << isNxpBootloaderDevicePresent() << Qt::endl;

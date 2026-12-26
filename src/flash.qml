@@ -83,7 +83,7 @@ Rectangle {
                                                             selectedImageIdentity.indexOf("nxp") >= 0 ||
                                                             selectedImageIdentity.indexOf("imx8") >= 0
     readonly property bool isAscentVrx: selectedImagePlatform === "ascent-vrx-pro"
-    readonly property bool operationInProgress: progressBar.visible || recordingCardPopup.visible || airDialog.visible
+    readonly property bool operationInProgress: progressBar.visible || storagePopup.visible || recordingCardPopup.visible || airDialog.visible
     AscentAirDialog { id: airDialog }
 
     Connections {
@@ -200,7 +200,7 @@ Rectangle {
         sequence: StandardKey.Quit
         context: Qt.ApplicationShortcut
         onActivated: {
-            if (!progressBar.visible && !recordingCardPopup.busy) {
+            if (!progressBar.visible && !storagePopup.busy && !recordingCardPopup.busy) {
                 Qt.quit()
             }
         }
@@ -2141,7 +2141,7 @@ Rectangle {
             subitems_json: ""
             line_note: ""
             name: qsTr("Erase")
-            description: qsTr("Format card as FAT32")
+            description: qsTr("FAT32 disk or onboard storage for SD boot")
             tooltip: ""
             website: ""
             init_format: ""
@@ -2157,6 +2157,184 @@ Rectangle {
         Component.onCompleted: {
             if (imageWriter.isOnline()) {
                 fetchOSlist();
+            }
+        }
+    }
+
+    readonly property bool storageBusy: storagePopup.busy
+
+    Popup {
+        id: storagePopup
+        objectName: "storageTools"
+        width: Math.min(570, parent.width - 32)
+        x: (parent.width - width) / 2
+        y: (parent.height - height) / 2
+        padding: 20
+        modal: true
+        focus: true
+        closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
+        readonly property bool disk: storageKind.currentIndex === 0
+        readonly property bool nxp: storageKind.currentIndex === 1
+        property var card: null
+        property string loader: ""
+        property string target: ""
+        property string failure: ""
+        property bool busy: false
+        property bool scanning: false
+        property bool done: false
+
+        function resetSelection() {
+            card = null
+            target = ""
+            failure = ""
+            confirmation.clear()
+            disks.currentIndex = -1
+        }
+        function start(scan) {
+            failure = ""
+            scanning = scan
+            busy = true
+            var started = disk ? imageWriter.formatRemovableDisk(card.device, card.token)
+                                : imageWriter.storageBoardOperation(nxp, loader, scan ? "" : target)
+            if (!started) finish("", qsTr("ImageWriter is busy. Try again when the current operation finishes."))
+        }
+        function finish(id, error) {
+            busy = false
+            if (error.length) {
+                resetSelection()
+                failure = error
+            } else if (scanning) {
+                target = id
+                confirmation.clear()
+            } else {
+                done = true
+            }
+            scanning = false
+        }
+        onAboutToShow: {
+            done = false
+            storageKind.currentIndex = 0
+            loader = ""
+            resetSelection()
+            imageWriter.startDriveListPolling()
+        }
+        onClosed: imageWriter.stopDriveListPolling()
+        Connections {
+            target: imageWriter
+            function onDiskFormatFinished(error) { storagePopup.finish("", error) }
+            function onStorageBoardFinished(target, error) { storagePopup.finish(target, error) }
+        }
+        background: Rectangle { radius: 10; color: "#102633"; border.color: "#31515f" }
+        contentItem: ColumnLayout {
+            spacing: 12
+            Label {
+                text: storagePopup.done ? (storagePopup.disk ? qsTr("FAT32 disk ready") : qsTr("Board erase finished"))
+                                        : qsTr("Erase / Format")
+                color: "#f3f7fa"
+                font.pixelSize: 19
+                font.bold: true
+            }
+            ComboBox {
+                id: storageKind
+                Layout.fillWidth: true
+                enabled: !storagePopup.busy
+                visible: !storagePopup.done
+                model: [qsTr("Format removable disk • FAT32"), qsTr("Erase ORQA / NXP i.MX8MP eMMC"),
+                        qsTr("Erase Luckfox RV1106 / RV1103 NAND or eMMC")]
+                onActivated: {
+                    storagePopup.loader = ""
+                    storagePopup.resetSelection()
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: "#dce8ef"
+                text: storagePopup.done
+                    ? (storagePopup.disk ? qsTr("Safely eject the disk before removing it.")
+                       : qsTr("Power off the board, insert a bootable SD card and select SD boot if required. If it does not boot, use USB recovery to restore firmware."))
+                    : storagePopup.busy ? (storagePopup.scanning ? qsTr("Checking USB connection…")
+                       : qsTr("Keep the device connected and powered until the operation finishes."))
+                    : storagePopup.disk ? qsTr("Select a removable USB disk or SD card. This replaces all partitions with a single FAT32 volume.")
+                    : qsTr("Remove the SD card and connect only this board. Use the loader from its extracted firmware. ") +
+                      (storagePopup.nxp ? qsTr("Enter USB serial download mode. Requires uuu and ORQA bootloader.img.")
+                       : qsTr("Enter MaskROM mode. Requires upgrade_tool and MiniLoaderAll.bin or download.bin."))
+            }
+            ComboBox {
+                id: disks
+                Layout.fillWidth: true
+                visible: storagePopup.disk && !storagePopup.done
+                enabled: !storagePopup.busy
+                model: driveListModel.recordingCards
+                textRole: "name"
+                displayText: storagePopup.card ? storagePopup.card.name :
+                             count ? qsTr("Choose a disk") : qsTr("Waiting for a removable disk…")
+                onModelChanged: if (storagePopup.visible && storagePopup.disk && !storagePopup.busy)
+                                    storagePopup.resetSelection()
+                onActivated: function(index) {
+                    storagePopup.card = model[index]
+                    storagePopup.target = model[index].name
+                    confirmation.clear()
+                }
+            }
+            RowLayout {
+                visible: !storagePopup.disk && !storagePopup.done
+                enabled: !storagePopup.busy
+                ModernActionButton {
+                    text: qsTr("Choose loader…")
+                    onClicked: {
+                        storagePopup.resetSelection()
+                        storagePopup.loader = imageWriter.chooseStorageLoader(storagePopup.nxp)
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    color: "#dce8ef"
+                    text: storagePopup.loader
+                    textFormat: Text.PlainText
+                    elide: Text.ElideLeft
+                }
+                ModernActionButton {
+                    text: qsTr("Scan USB")
+                    enabled: storagePopup.loader.length > 0
+                    onClicked: storagePopup.start(true)
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: !storagePopup.done && text.length > 0
+                textFormat: Text.PlainText
+                text: storagePopup.failure || (storagePopup.target.length ?
+                      qsTr("All data on %1 will be lost.").arg(storagePopup.target) +
+                      (storagePopup.disk ? "" : qsTr(" This removes the onboard bootloader. SD boot depends on board settings and is not guaranteed.")) : "")
+                wrapMode: Text.WrapAnywhere
+                color: "#ffba93"
+            }
+            TextField {
+                id: confirmation
+                Layout.fillWidth: true
+                visible: !storagePopup.done && storagePopup.target.length > 0
+                enabled: !storagePopup.busy
+                placeholderText: qsTr("Type ERASE to confirm")
+                color: "#ffffff"
+                selectByMouse: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                BusyIndicator { running: storagePopup.busy; visible: running; implicitHeight: 34; implicitWidth: 34 }
+                Item { Layout.fillWidth: true }
+                ModernActionButton {
+                    enabled: !storagePopup.busy
+                    text: storagePopup.done ? qsTr("Done") : qsTr("Cancel")
+                    onClicked: storagePopup.close()
+                }
+                ModernActionButton {
+                    danger: true
+                    visible: !storagePopup.done
+                    enabled: !storagePopup.busy && storagePopup.target.length > 0 && confirmation.text === "ERASE"
+                    text: storagePopup.disk ? qsTr("Format disk") : qsTr("Erase onboard storage")
+                    onClicked: storagePopup.start(false)
+                }
             }
         }
     }
@@ -3000,6 +3178,10 @@ Rectangle {
 
     function selectOSitem(d, selectFirstSubitem)
     {
+        if (d.url === "internal://format") {
+            storagePopup.open()
+            return
+        }
         if (d.url === "internal://recording-card") {
             openRecordingCardPreparation(false)
             return

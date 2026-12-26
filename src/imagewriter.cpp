@@ -419,10 +419,25 @@ bool ImageWriter::isBusy() const
 
 bool ImageWriter::isWriting() const
 {
-    return _recordingCardThread ||
+    return _storageToolBusy || _recordingCardThread ||
            (_thread && _thread->isRunning()) ||
            (_rockchipThread && _rockchipThread->isRunning()) ||
            (_nxpFlashThread && _nxpFlashThread->isRunning());
+}
+
+bool ImageWriter::formatRemovableDisk(const QString &device, const QString &token)
+{
+    if (isBusy() || device.isEmpty() || token.isEmpty()) return false;
+    auto *thread = new DriveFormatThread(device.toUtf8(), this, token, 0, true);
+    _recordingCardThread = thread;
+    connect(thread, &DriveFormatThread::success, this, [this] { emit diskFormatFinished({}); });
+    connect(thread, &DriveFormatThread::error, this, &ImageWriter::diskFormatFinished);
+    connect(thread, &QThread::finished, this, [this, thread] {
+        _recordingCardThread = nullptr;
+        thread->deleteLater();
+    });
+    thread->start(QThread::LowPriority);
+    return true;
 }
 
 bool ImageWriter::formatRecordingCard(const QString &device, const QString &selectionToken,

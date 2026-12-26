@@ -102,6 +102,9 @@ public:
 
     /* Stop polling the list of available drives */
     Q_INVOKABLE void stopDriveListPolling();
+    Q_INVOKABLE QString chooseStorageLoader(bool nxp);
+    Q_INVOKABLE bool storageBoardOperation(bool nxp, const QString &loader, const QString &confirmed);
+    Q_INVOKABLE bool formatRemovableDisk(const QString &device, const QString &token);
     Q_INVOKABLE bool formatRecordingCard(const QString &device, const QString &selectionToken, quint64 partitionBytes);
 
     /* Return list of available drives. Call startDriveListPolling() first */
@@ -221,6 +224,8 @@ signals:
     void error(QVariant msg);
     void success();
     void rockchipWriteCompleted(bool offerRecordingCard);
+    void storageBoardFinished(const QString &target, const QString &error);
+    void diskFormatFinished(const QString &error);
     void recordingCardFormatSucceeded();
     void recordingCardFormatFailed(const QString &message);
     void rpiBootRunningChanged();
@@ -291,6 +296,7 @@ protected:
     DownloadThread *_thread;
     UpdateUploadThread *_updateThread;
     RockchipFlashThread *_rockchipThread;
+    bool _storageToolBusy = false;
     DriveFormatThread *_recordingCardThread = nullptr;
     NxpFlashThread *_nxpFlashThread;
     QProcess *_rpiBootProcess;

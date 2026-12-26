@@ -25,9 +25,9 @@
 #endif
 
 DriveFormatThread::DriveFormatThread(const QByteArray &device, QObject *parent,
-                                     const QString &recordingCardToken, quint64 recordingBytes)
+                                     const QString &recordingCardToken, quint64 recordingBytes, bool wholeDisk)
     : QThread(parent), _device(device), _recordingCardToken(recordingCardToken),
-      _recordingBytes(recordingBytes)
+      _recordingBytes(recordingBytes), _wholeDisk(wholeDisk)
 {
 
 }
@@ -63,7 +63,7 @@ QString DriveFormatThread::recordingCardToken(const Drivelist::DeviceDescriptor 
 void DriveFormatThread::run()
 {
     const bool recording = !_recordingCardToken.isEmpty();
-    const QByteArray label = recording ? QByteArrayLiteral("RECORDINGS") : QByteArrayLiteral("SDCARD");
+    const QByteArray label = recording && !_wholeDisk ? QByteArrayLiteral("RECORDINGS") : QByteArrayLiteral("SDCARD");
     const auto sizeFits = [this](quint64 size) {
         constexpr quint64 mib = 1024 * 1024;
         return !_recordingBytes ||
@@ -173,7 +173,7 @@ void DriveFormatThread::run()
             emit error(nativeError);
             return;
         }
-        if (!recording && WindowsDiskPreparation::ensureDriveLetter(
+        if ((!recording || _wholeDisk) && WindowsDiskPreparation::ensureDriveLetter(
                 QString::fromUtf8(_device), 10000, &nativeError).isEmpty())
         {
             emit error(tr("Error determining new drive letter: %1").arg(nativeError));

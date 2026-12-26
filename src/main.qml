@@ -12,7 +12,7 @@ import "qmlcomponents"
 
 ApplicationWindow {
     id: window
-    onClosing: { if (ascentWriter.busy) close.accepted = false }
+    onClosing: { if (ascentWriter.busy || (flashLoader.item && flashLoader.item.storageBusy)) close.accepted = false }
 
     // main.cpp positions the window before showing it, avoiding a visible
     // jump from the platform's default top-left position.
