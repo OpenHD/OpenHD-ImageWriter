@@ -1,0 +1,101 @@
+name: Build macOS ImageWriter
+on:
+  workflow_call:
+    inputs:
+      arch:
+        type: string
+        required: true
+permissions:
+  contents: read
+env:
+  BUILD_TYPE: Release
+  OPENHD_BUILD_NUMBER: ${{ github.run_number }}
+jobs:
+  build:
+    runs-on: ${{ inputs.arch == 'arm64' && 'macos-15' || 'macos-15-intel' }}
+    defaults:
+      run:
+        working-directory: src
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: src/filesystem-resize/go.mod
+          cache-dependency-path: src/filesystem-resize/go.sum
+
+      - name: Install Qt for Intel
+        if: inputs.arch == 'x86_64'
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "5.15.2"
+          host: mac
+          target: desktop
+          arch: clang_64
+          cache: true
+
+      - name: Install Qt for Apple Silicon
+        if: inputs.arch == 'arm64'
+        run: |
+          brew install qt@5
+          qt_prefix="$(brew --prefix qt@5)"
+          echo "$qt_prefix/bin" >> "$GITHUB_PATH"
+          echo "CMAKE_PREFIX_PATH=$qt_prefix" >> "$GITHUB_ENV"
+
+      - name: Show build environment
+        run: |
+          uname -m
+          cmake --version
+          qmake -v
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
+            -DCMAKE_OSX_ARCHITECTURES="${{ inputs.arch }}" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="${{ inputs.arch == 'arm64' && '11.0' || '10.13' }}" \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+
+      - name: Build
+        run: cmake --build build --config "$BUILD_TYPE" --parallel
+
+      - name: Test
+        run: ctest --test-dir build --build-config "$BUILD_TYPE" --output-on-failure
+
+      - name: Verify architecture
+        run: |
+          executable="build/OpenHDImageWriter.app/Contents/MacOS/OpenHDImageWriter"
+          test -x "$executable"
+          test -x "build/OpenHDImageWriter.app/Contents/MacOS/openhd-fs-resize"
+          file "$executable"
+          lipo "$executable" -verify_arch "${{ inputs.arch }}"
+
+      - name: Create DMG
+        run: |
+          version=$(awk -F '"' '/^#define IMAGER_VERSION_STR / { print $2 }' build/imager_build_version.h)
+          test -n "$version"
+          dmg="OpenHDImageWriter-$version-macOS-${{ inputs.arch }}.dmg"
+          staging="$(mktemp -d)"
+          trap 'rm -rf "$staging"' EXIT
+          mkdir "$staging/payload"
+          ditto build/OpenHDImageWriter.app "$staging/payload/OpenHDImageWriter.app"
+          for attempt in 1 2 3; do
+            if hdiutil create -volname "OpenHD ImageWriter" -srcfolder "$staging/payload" \
+                -ov -format UDZO "$staging/$dmg"; then
+              hdiutil verify "$staging/$dmg"
+              mv "$staging/$dmg" "build/$dmg"
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep "$((attempt * 10))"
+            fi
+          done
+          exit 1
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v7
+        with:
+          name: OpenHDImageWriter-macOS-${{ inputs.arch }}
+          path: src/build/OpenHDImageWriter-*-macOS-${{ inputs.arch }}.dmg
+          if-no-files-found: error
