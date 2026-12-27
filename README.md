@@ -53,6 +53,12 @@ Arch Linux package with AUR submission files. Pull requests and manual runs
 also build all platforms. Cloudsmith uploads run only on pushes to `release`
 and `dev-release`.
 
+The default macOS jobs run on Intel. The Apple Silicon job cross-compiles
+against ARM64 Homebrew bottles, checks the bundled binaries and ad-hoc signs
+the app. CTest runs on Intel. To run the macOS backend and ARM64 installer
+tests on Apple Silicon, manually dispatch the workflow with `native-arm64`
+enabled. This requires an available GitHub-hosted ARM64 Mac.
+
 ### Debian/Ubuntu Linux
 
 #### Get dependencies

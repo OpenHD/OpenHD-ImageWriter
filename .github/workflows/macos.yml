@@ -58,7 +58,12 @@ jobs:
 
       - name: Configure
         run: |
-          cmake -S . -B build -G Ninja \
+          options=()
+          if [[ "$(uname -m)" != "${{ inputs.arch }}" ]]; then
+            # Keep Intel Homebrew and MacPorts libraries out of the ARM64 link.
+            options+=("-DCMAKE_IGNORE_PREFIX_PATH=/usr/local;/opt/local" -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON)
+          fi
+          cmake -S . -B build -G Ninja "${options[@]}" \
             -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
             -DCMAKE_OSX_ARCHITECTURES="${{ inputs.arch }}" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET="${{ inputs.arch == 'arm64' && '11.0' || '10.13' }}" \

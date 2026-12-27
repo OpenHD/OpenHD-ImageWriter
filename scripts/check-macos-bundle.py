@@ -16,7 +16,13 @@ for path in app.rglob("*"):
             continue
     subprocess.run(["lipo", path, "-verify_arch", "arm64"], check=True)
     links = subprocess.check_output(["otool", "-arch", "arm64", "-L", path], text=True)
-    for line in links.splitlines()[1:]:
+    # The first entry of a dylib is its own install ID, not a dependency.
+    dependencies = links.splitlines()[2 if path.suffix == ".dylib" else 1:]
+    for line in dependencies:
         name = line.strip().split(" (compatibility")[0]
-        if not name.startswith(("/System/", "/usr/lib/", "@rpath/", "@loader_path/", "@executable_path/")):
+        if name.startswith(("/System/", "/usr/lib/")):
+            continue
+        target = Path(name.replace("@executable_path/", str(app / "Contents/MacOS") + "/")
+                      .replace("@loader_path/", str(path.parent) + "/"))
+        if not target.is_file() or app.resolve() not in target.resolve().parents:
             sys.exit(f"{path} still links to {name}")
