@@ -5,6 +5,9 @@ on:
       arch:
         type: string
         required: true
+      native-arm64:
+        type: boolean
+        default: false
 permissions:
   contents: read
 env:
@@ -12,7 +15,7 @@ env:
   OPENHD_BUILD_NUMBER: ${{ github.run_number }}
 jobs:
   build:
-    runs-on: ${{ inputs.arch == 'arm64' && 'macos-15' || 'macos-15-intel' }}
+    runs-on: ${{ inputs.native-arm64 && 'macos-26' || 'macos-26-intel' }}
     defaults:
       run:
         working-directory: src
@@ -26,7 +29,7 @@ jobs:
           cache-dependency-path: src/filesystem-resize/go.sum
 
       - name: Install Qt for Intel
-        if: inputs.arch == 'x86_64'
+        if: '!inputs.native-arm64'
         uses: jurplel/install-qt-action@v4
         with:
           version: "5.15.2"
@@ -36,12 +39,16 @@ jobs:
           cache: true
 
       - name: Install Qt for Apple Silicon
-        if: inputs.arch == 'arm64'
+        if: inputs.native-arm64
         run: |
           brew install qt@5
           qt_prefix="$(brew --prefix qt@5)"
           echo "$qt_prefix/bin" >> "$GITHUB_PATH"
           echo "CMAKE_PREFIX_PATH=$qt_prefix" >> "$GITHUB_ENV"
+
+      - name: Prepare ARM64 Qt for cross-compilation
+        if: inputs.arch == 'arm64' && !inputs.native-arm64
+        run: bash ../scripts/macos-arm64-qt.sh
 
       - name: Show build environment
         run: |
@@ -51,7 +58,12 @@ jobs:
 
       - name: Configure
         run: |
-          cmake -S . -B build -G Ninja \
+          options=()
+          if [[ "$(uname -m)" != "${{ inputs.arch }}" ]]; then
+            # Keep Intel Homebrew and MacPorts libraries out of the ARM64 link.
+            options+=("-DCMAKE_IGNORE_PREFIX_PATH=/usr/local;/opt/local" -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON)
+          fi
+          cmake -S . -B build -G Ninja "${options[@]}" \
             -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
             -DCMAKE_OSX_ARCHITECTURES="${{ inputs.arch }}" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET="${{ inputs.arch == 'arm64' && '11.0' || '10.13' }}" \
@@ -61,6 +73,7 @@ jobs:
         run: cmake --build build --config "$BUILD_TYPE" --parallel
 
       - name: Test
+        if: inputs.arch == 'x86_64' || inputs.native-arm64
         run: ctest --test-dir build --build-config "$BUILD_TYPE" --output-on-failure
 
       - name: Verify architecture
@@ -68,8 +81,17 @@ jobs:
           executable="build/OpenHDImageWriter.app/Contents/MacOS/OpenHDImageWriter"
           test -x "$executable"
           test -x "build/OpenHDImageWriter.app/Contents/MacOS/openhd-fs-resize"
+          lipo "build/OpenHDImageWriter.app/Contents/MacOS/openhd-fs-resize" -verify_arch "${{ inputs.arch }}"
           file "$executable"
           lipo "$executable" -verify_arch "${{ inputs.arch }}"
+
+      - name: Check and ad-hoc sign the cross-compiled bundle
+        if: inputs.arch == 'arm64' && !inputs.native-arm64
+        run: |
+          app=build/OpenHDImageWriter.app
+          python3 ../scripts/check-macos-bundle.py "$app"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
 
       - name: Create DMG
         run: |
