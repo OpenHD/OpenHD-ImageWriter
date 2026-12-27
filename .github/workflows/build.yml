@@ -253,7 +253,7 @@ jobs:
         run: ctest --test-dir build-src-tests --output-on-failure
 
   backend-macos:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
       - name: Install Qt
