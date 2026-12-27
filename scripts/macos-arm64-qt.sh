@@ -40,6 +40,11 @@ for path in (root / "opt").rglob("*"):
             if not Path(dest).exists():
                 sys.exit(f"Missing dependency {dest} of {path}")
             args.extend(["-id", dest] if i == 0 and Path(dest).samefile(path) else ["-change", name, dest])
+    # Homebrew also leaves build-time search paths in some dylibs.
+    if path.suffix == ".dylib":
+        commands = subprocess.check_output(["otool", "-l", path], text=True)
+        for rpath in re.findall(r"^ +path (@@HOMEBREW_.*) \(offset", commands, re.M):
+            args.extend(["-delete_rpath", rpath])
     if args:
         subprocess.run(["install_name_tool", *args, path], check=True)
 PY
