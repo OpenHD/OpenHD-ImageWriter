@@ -80,6 +80,14 @@ jobs:
           file "$executable"
           lipo "$executable" -verify_arch "${{ inputs.arch }}"
 
+      - name: Check and ad-hoc sign the cross-compiled bundle
+        if: inputs.arch == 'arm64' && !inputs.native-arm64
+        run: |
+          app=build/OpenHDImageWriter.app
+          python3 ../scripts/check-macos-bundle.py "$app"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+
       - name: Create DMG
         run: |
           version=$(awk -F '"' '/^#define IMAGER_VERSION_STR / { print $2 }' build/imager_build_version.h)

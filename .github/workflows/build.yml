@@ -262,7 +262,13 @@ jobs:
     runs-on: ${{ inputs.native-arm64 && 'macos-26' || 'macos-26-intel' }}
     steps:
       - uses: actions/checkout@v7
+      - name: Install Qt for Apple Silicon
+        if: inputs.native-arm64
+        run: |
+          brew install qt@5
+          echo "CMAKE_PREFIX_PATH=$(brew --prefix qt@5)" >> "$GITHUB_ENV"
       - uses: jurplel/install-qt-action@v4
+        if: '!inputs.native-arm64'
         with:
           version: '5.15.2'
           arch: clang_64

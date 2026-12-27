@@ -4,7 +4,7 @@ set -euo pipefail
 host="$(dirname "$(command -v qmake)")"
 root="$(mktemp -d /tmp/qt.XXXXXXXX)"
 export HOMEBREW_CACHE="$root/cache"
-brew fetch --deps --os=sequoia --arch=arm64 qt@5
+brew fetch --deps --os=sequoia --arch=arm qt@5
 mkdir "$root/opt"
 for bottle in "$HOMEBREW_CACHE"/downloads/*--*.bottle*.tar.gz; do
     tar -xf "$bottle" -C "$root/opt"
@@ -48,5 +48,11 @@ mkdir "$root/bin"
 ln -s "$host/../lib" "$root/lib"
 cp "$host/macdeployqt" "$root/bin/"
 printf '[Paths]\nPrefix=%s\n' "$qt" > "$root/bin/qt.conf"
-echo "CMAKE_PREFIX_PATH=$qt" >> "$GITHUB_ENV"
+ln -sf "$root/bin/macdeployqt" "$qt/bin/macdeployqt"
+{
+    echo "CMAKE_PREFIX_PATH=$qt"
+    echo "Qt5_DIR=$qt/lib/cmake/Qt5"
+    echo "QML2_IMPORT_PATH=$qt/qml"
+    echo "QT_PLUGIN_PATH=$qt/plugins"
+} >> "$GITHUB_ENV"
 echo "$root/bin" >> "$GITHUB_PATH"
